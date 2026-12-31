@@ -10,6 +10,8 @@ Projekt zur nativen Integration von **Android Auto**, **Apple CarPlay** und **Xi
 
 ## Wichtige Dokumente
 
+- [Zielklärung](./docs/ZIELKLAERUNG.md) – Fragen für das nächste Gespräch und Vorlage für einen überprüfbaren ersten Meilenstein.
+
 - [AGENTS.md](./AGENTS.md) – Verbindliche Arbeitsregeln, Struktur und Konventionen für KI-Agenten.
 - [docs/HANDOFF.md](./docs/HANDOFF.md) – Übergabe-Log zwischen Antigravity und OpenAI Codex.
 - [docs/research/perplexity_alpina_b3_nbt_xiaomi/00_START_HIER.md](./docs/research/perplexity_alpina_b3_nbt_xiaomi/00_START_HIER.md) – Zusammenfassung der Perplexity-Recherche zu Original-NBT, Referenzprojekten (`JayJay3071/nbt-android-auto`, `valinet/nbt-aacp`) und Xiaomi 18 Pro Max China-ROM.

@@ -20,6 +20,8 @@ Im Verzeichnis `docs/research/perplexity_alpina_b3_nbt_xiaomi/` liegt eine volls
 
 ## 3. Projektstruktur
 
+Die Verzeichnisse `src/`, `config/`, `scripts/` und `tests/` sind Vorschläge. Die Modulaufteilung bleibt bis zur gemeinsamen Architekturentscheidung offen. Bis dahin keinen Produktivcode schreiben.
+
 ```text
 .
 ├── AGENTS.md          # Gemeinsame Regeln & Konventionen für Antigravity & OpenAI Codex
@@ -27,6 +29,7 @@ Im Verzeichnis `docs/research/perplexity_alpina_b3_nbt_xiaomi/` liegt eine volls
 ├── .gitignore         # Ignorierte Dateien (Secrets, lokale Builds, OS-Dateien)
 ├── docs/
 │   ├── HANDOFF.md     # Sequenzielles Übergabe-Log zwischen Antigravity und Codex
+│   ├── ZIELKLAERUNG.md # Offene Fragen und Vorlage für den ersten Funktionstest
 │   └── research/      # Unveränderte Recherche-Pakete (z. B. Perplexity)
 ├── src/               # Quellcode (Programmiersprache: Blood)
 │   ├── android_auto/
@@ -55,8 +58,8 @@ Im Verzeichnis `docs/research/perplexity_alpina_b3_nbt_xiaomi/` liegt eine volls
 
 Da Antigravity und OpenAI Codex **nicht gleichzeitig**, sondern **sequenziell** genutzt werden, arbeiten beide direkt auf dem Branch **`main`**:
 
-1. **Vor Beginn einer Session:** `git pull --rebase origin main` ausführen und `docs/HANDOFF.md` lesen.
+1. **Vor Beginn einer Session:** Mit `git status -sb` den Branch `main` und den Arbeitsstand prüfen. Fremde Änderungen erhalten. Dann `git pull --rebase origin main` ausführen und `docs/HANDOFF.md` lesen.
 2. **Während der Arbeit:** Direkt auf `main` entwickeln, keine Force-Pushes (`git push --force` ist tabu).
 3. **Am Ende einer Session:**
-   - Änderungen sauber committen und auf `origin main` pushen.
+   - Übergabe vor dem Commit aktualisieren. Mit `git diff --cached --check` den Commit prüfen, dann committen und mit `git push origin main` veröffentlichen.
    - In `docs/HANDOFF.md` kurz festhalten: *Wer hat gearbeitet (Antigravity/Codex)? Was wurde geändert? Was ist der nächste offene Punkt?*
