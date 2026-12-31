@@ -1,0 +1,159 @@
+{
+  "schema_version": "1.0",
+  "language": "de-CH",
+  "research_cutoff": "2026-12-31",
+  "purpose": "KI-Übergabe für quellenbasierte Kompatibilitätsrecherche; keine ausführbare Fahrzeugsoftware",
+  "user_reported": {
+    "vehicle": "Alpina B3",
+    "year": 2013,
+    "headunit": "NBT laut Nutzer; nicht am Fahrzeug verifiziert",
+    "phone": "Xiaomi 18 Pro Max",
+    "rom": "chinesische Variante / China-ROM laut Nutzer",
+    "existing_obd_adapter": true,
+    "obd_adapter_model": null,
+    "hyperos_build": null,
+    "headunit_firmware": null,
+    "wifi_hardware": null
+  },
+  "constraints": {
+    "keep_original_display": true,
+    "keep_idrive_controller": true,
+    "no_mmi_box": true,
+    "no_replacement_display": true,
+    "no_custom_programming_requested": true,
+    "no_permanent_extra_hardware_desired": true,
+    "wired_usb_acceptable": null,
+    "temporary_enet_connection_acceptable": null
+  },
+  "known_unknowns": [
+    "Headunit-Identität am Fahrzeug",
+    "NBT-Softwarestand",
+    "Xiaomi-HyperOS-Build",
+    "Modell und ENET-Fähigkeit des OBD-Adapters",
+    "WLAN-Ausstattung des NBT",
+    "Funktionsfähiges Android Auto auf diesem Xiaomi",
+    "USB erlaubt oder ausschliesslich Wireless"
+  ],
+  "claims": [
+    {
+      "id": "C01",
+      "claim": "Öffentlich dokumentierte Softwareprojektion auf Original-NBT mit Originaldisplay und iDrive-Bedienung.",
+      "sources": [
+        "S01",
+        "S02"
+      ],
+      "status": "documented_project_capability",
+      "scope": "Original-NBT; keine individuelle Fahrzeugfreigabe"
+    },
+    {
+      "id": "C02",
+      "claim": "Original-NBT ist nicht gleich NBT Evo mit ID4-Oberfläche.",
+      "sources": [
+        "S01",
+        "S13"
+      ],
+      "status": "documented_compatibility_distinction",
+      "scope": "Projekt-/Anbieterbeschreibungen"
+    },
+    {
+      "id": "C03",
+      "claim": "Netzwerkinstallation über Computer und ENET an der OBD-Buchse wird beschrieben.",
+      "sources": [
+        "S01",
+        "S02",
+        "S04"
+      ],
+      "status": "documented_requirement",
+      "scope": "Kein Nachweis für Eignung des vorhandenen Adapters"
+    },
+    {
+      "id": "C04",
+      "claim": "Wireless ohne externe Funkhardware wird nur abhängig von Produkt und NBT-WLAN-Ausstattung beschrieben.",
+      "sources": [
+        "S01",
+        "S02",
+        "S04",
+        "S14"
+      ],
+      "status": "conflicting_product_specific_descriptions",
+      "scope": "Keine pauschale Zusage für jedes NBT"
+    },
+    {
+      "id": "C05",
+      "claim": "Händler nennt für China-Import Xiaomi 18 Pro Max Android Auto: No.",
+      "sources": [
+        "S08"
+      ],
+      "status": "retailer_specification",
+      "scope": "Keine eigene Messung; Firmwareabhängigkeit offen"
+    },
+    {
+      "id": "C06",
+      "claim": "XDA-Titel behauptet Wireless-Erfolg mit Xiaomi 18 Pro Max China, HyperOS 4.0.36, Ford Explorer EV.",
+      "sources": [
+        "S09"
+      ],
+      "status": "search_title_only_unverified",
+      "scope": "Kein Volltext und kein bestätigtes reproduzierbares Vorgehen"
+    },
+    {
+      "id": "C07",
+      "claim": "Für native CarWith-Unterstützung durch die untersuchten NBT-Projekte liegt im ausgewerteten Material kein Nachweis vor.",
+      "sources": [
+        "S01",
+        "S02"
+      ],
+      "status": "absence_in_reviewed_descriptions",
+      "scope": "Kein Beweis technischer Unmöglichkeit"
+    },
+    {
+      "id": "C08",
+      "claim": "TikTok @aurimaslee beschreibt NBT CarPlay v1.1.1 ohne zusätzliche Box und erwähnt kdrcoding.",
+      "sources": [
+        "S05"
+      ],
+      "status": "indexed_social_post",
+      "scope": "Videoframes und vollständiger Funktionstest nicht ausgewertet"
+    },
+    {
+      "id": "C09",
+      "claim": "Instagram-Beitrag ayie73 kündigt Softwarelösung für ursprüngliches NBT an.",
+      "sources": [
+        "S06"
+      ],
+      "status": "social_post_statement",
+      "scope": "Keine unabhängige Bestätigung des konkreten Aufbaus"
+    },
+    {
+      "id": "C10",
+      "claim": "Ein Praxisbericht beschreibt F11 530d, NBT_O16255A, Projektversion 2026.12.14 und CarPlay per USB.",
+      "sources": [
+        "S03"
+      ],
+      "status": "published_secondhand_experience",
+      "scope": "Nicht Alpina B3 und nicht Xiaomi-China-ROM"
+    },
+    {
+      "id": "C11",
+      "claim": "Es gibt indexierte Hinweise auf Claude-Unterstützung, aber keine belastbare Gesamtaussage über KI-Urheberschaft.",
+      "sources": [
+        "S11",
+        "S12"
+      ],
+      "status": "weak_attribution_evidence",
+      "scope": "Keine heimliche KI-Nutzung unterstellen"
+    },
+    {
+      "id": "C12",
+      "claim": "Die gesamte konkrete Kombination des Nutzers ist nicht durch einen ausgewerteten Kompletttest bestätigt.",
+      "sources": [],
+      "status": "research_coverage_limit",
+      "scope": "B3 2013 + konkretes NBT + Xiaomi-China-Build + keine Zusatzhardware"
+    }
+  ],
+  "boundaries": [
+    "Keine Anleitung zum Umgehen von Zugangsschutz, Lizenzprüfung oder kryptografischen Schutzmechanismen.",
+    "Keine Kennwörter, Patches zur Freischaltung oder unbestätigten Codierrezepte.",
+    "Keine Modifikation des Fahrzeugs ohne ausdrückliche Entscheidung und vorherige fachkundige Kompatibilitätsprüfung."
+  ]
+}

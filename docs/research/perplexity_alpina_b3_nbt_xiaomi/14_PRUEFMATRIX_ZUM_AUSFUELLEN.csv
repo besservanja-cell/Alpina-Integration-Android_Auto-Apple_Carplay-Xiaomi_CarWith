@@ -1,0 +1,13 @@
+field,known_value,needed_evidence,status
+headunit_type,Original-NBT laut Nutzer,Foto/lesender Befund,offen
+headunit_firmware,,Versionsanzeige,offen
+phone_model,Xiaomi 18 Pro Max China,Telefoninfo,Nutzerangabe
+hyperos_build,,Telefoninfo,offen
+phone_modified,,Nutzerbestätigung,offen
+android_auto_proven,,Test/konkreter Erfahrungsnachweis,offen
+obd_adapter_model,,Hersteller und Modell,offen
+enet_supported,,Tool-/Herstellerbestätigung,offen
+usb_allowed,,Nutzerentscheidung,offen
+native_wifi_available,,Fachkundiger Ausstattungsbefund,offen
+chosen_project_release,,Originalprojekt/Anbieter,offen
+permanent_extra_hardware,,Vollständige Teileliste,offen

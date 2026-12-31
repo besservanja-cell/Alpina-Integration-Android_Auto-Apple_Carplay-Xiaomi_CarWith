@@ -1,0 +1,155 @@
+{
+  "research_date": "2026-12-31",
+  "sources": [
+    {
+      "id": "S01",
+      "title": "JayJay3071, Originalprojekt, Primärquelle:",
+      "url": "https://github.com/JayJay3071/nbt-android-auto",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "retrieved_page_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S02",
+      "title": "valinet, nbt-aacp, Primärquelle:",
+      "url": "https://github.com/valinet/nbt-aacp",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "retrieved_page_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S03",
+      "title": "BimmerGuide, Anleitung mit übermitteltem F11-Erfahrungsbericht:",
+      "url": "https://www.bimmerguide.de/bmw-nbt-idrive-4-apple-carplay-und-android-auto-ohne-mmi-box-nachruesten/",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "retrieved_page_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S04",
+      "title": "BMCoding, ursprüngliches NBT und Wireless-Voraussetzungen, kommerzielle Primärquelle:",
+      "url": "https://bmcoding.io/guides/android-auto-bmw-nbt",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "retrieved_page_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S05",
+      "title": "TikTok @aurimaslee, konkreter indexierter Videobeitrag:",
+      "url": "https://www.tiktok.com/@aurimaslee/video/7722415132482997526",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "search_index_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S06",
+      "title": "Instagram ayie73, konkreter Beitrag:",
+      "url": "https://www.instagram.com/p/DgvbK_AI5VQ/",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "retrieved_page_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S07",
+      "title": "Instagram, NBT-iDrive-4-Reel, indexierter Beitragstext:",
+      "url": "https://www.instagram.com/reel/DhN6VIbM7cL/",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "search_index_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S08",
+      "title": "TradingShenzhen, Xiaomi 18 Pro Max China-Import, Android-Auto-Datenfeld:",
+      "url": "https://tradingshenzhen.com/de/xiaomi-18-series/xiaomi-18-pro-max-12gb-512gb",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "search_index_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S09",
+      "title": "XDA, modellspezifischer Suchtreffer zu HyperOS 4.0.36; Titelbehauptung, keine bestätigte Schrittfolge:",
+      "url": "https://xdaforums.com/t/wireless-android-auto-on-xiaomi-18-pro-max-china-tested-on-hyperos-4-0-36-in-a-2025-ford-explorer-ev.4812969/post-90866760",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "search_index_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S10",
+      "title": "Reddit, modellspezifische Nutzerfrage und Antworten:",
+      "url": "https://www.reddit.com/r/XiaomiGlobal/comments/1y5hu7k/android_auto_works_in_chinese_version_of_18_pro/",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "search_index_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S11",
+      "title": "Bimmerpost, Thread mit indexierter Erwähnung von Claude Code; Hinweis, kein sicherer Urheberschaftsnachweis:",
+      "url": "https://f80.bimmerpost.com/forums/showthread/2145309/nbt-idrive-4-non-evo-options-for-carplay",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "search_index_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S12",
+      "title": "TikTok-Sammelseite mit indexiertem Hinweis „Claude just walked me through installing it“; kein eindeutig zugeordnetes Originalvideo:",
+      "url": "https://www.tiktok.com/discover/wireless-carplay-android-module",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "search_index_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S13",
+      "title": "Bimmerpost, kommerzielle NBT-Evo-Ankündigung; nicht mit ursprünglichem NBT gleichsetzen:",
+      "url": "https://f80.bimmerpost.com/forums/showthread/2261202/bmw-nbt-evo-native-wireless-android-auto-activation-no-mmi-box-required",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "search_index_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S14",
+      "title": "BimmerDrive, kommerzielle Übersicht mit abweichender Wireless-Aussage:",
+      "url": "https://bimmerdrive.com/blogs/bmw-carplay/bmw-android-auto-nbt-cic",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "search_index_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    },
+    {
+      "id": "S15",
+      "title": "kdrcoding, abweichender Installer und Warnhinweise, Primärquelle:",
+      "url": "https://github.com/kdrcoding/bmw-headunit-carplay",
+      "accessed_date": "2026-12-31",
+      "evidence_form": "search_index_excerpt",
+      "full_page_archived": false,
+      "independent_verification": false,
+      "note": "Primär-/Sekundärstatus und Grenzen siehe Quellenkatalog. Kein vollständiger HTML-Snapshot im Paket."
+    }
+  ]
+}

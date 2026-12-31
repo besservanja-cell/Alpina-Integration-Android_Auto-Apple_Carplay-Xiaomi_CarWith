@@ -1,0 +1,70 @@
+{
+  "package_version": 2,
+  "created_date": "2026-12-31",
+  "files": [
+    {
+      "name": "00_START_HIER.md",
+      "bytes": 2753
+    },
+    {
+      "name": "01_PERSONEN_PROJEKTE_SOCIAL_MEDIA.md",
+      "bytes": 4017
+    },
+    {
+      "name": "02_WIE_DIE_INTEGRATION_FUNKTIONIERT.md",
+      "bytes": 2994
+    },
+    {
+      "name": "03_WIE_ES_AUSSIEHT_UND_BEDIENTER_WIRD.md",
+      "bytes": 2310
+    },
+    {
+      "name": "04_XIAOMI_CHINA_ROM_DER_ENTSCHEIDENDE_PUNKT.md",
+      "bytes": 3124
+    },
+    {
+      "name": "05_DEIN_OBD_ADAPTER_UND_ANBIETERANFRAGE.md",
+      "bytes": 3537
+    },
+    {
+      "name": "06_BELEGE_WIDERSPRUECHE_QUELLEN.md",
+      "bytes": 5224
+    },
+    {
+      "name": "07_KI_UEBERGABE_START_HIER.md",
+      "bytes": 1957
+    },
+    {
+      "name": "08_KI_ARBEITSAUFTRAG_KOPIEREN.md",
+      "bytes": 3091
+    },
+    {
+      "name": "09_KONTEXT_UND_BEHAUPTUNGEN.json",
+      "bytes": 5294
+    },
+    {
+      "name": "10_QUELLENREGISTER.json",
+      "bytes": 7432
+    },
+    {
+      "name": "11_GEPRUEFTE_AUSZUEGE_UND_FUNDSTELLEN.md",
+      "bytes": 5821
+    },
+    {
+      "name": "12_ENTSCHEIDUNGSBAUM_UND_NAECHSTE_PRUEFUNGEN.md",
+      "bytes": 2683
+    },
+    {
+      "name": "13_VIDEO_UND_FUNKTIONSNACHWEIS_CHECKLISTE.md",
+      "bytes": 1829
+    },
+    {
+      "name": "14_PRUEFMATRIX_ZUM_AUSFUELLEN.csv",
+      "bytes": 666
+    },
+    {
+      "name": "15_VERSION_UND_GRENZEN.md",
+      "bytes": 1199
+    }
+  ]
+}
