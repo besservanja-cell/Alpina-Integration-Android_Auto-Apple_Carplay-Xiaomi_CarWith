@@ -1,0 +1,367 @@
+namespace proto_carwith
+
+priv const ICCOA_TEST_KEY: [u8; 16] = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
+
+priv fn iccoa_test_key() -> std.crypto.SipKey {
+    std.crypto.SipKey.from_bytes(ICCOA_TEST_KEY)
+}
+
+priv fn iccoa_test_config() -> IccoaConfig {
+    IccoaConfig {
+        advertisement: transport.BleAdvertisement {
+            car_name: "ALPINA-B3-NBT",
+            manufacturer_id: 0x038F,
+            service_uuid16: 0xFE95,
+            protocol_version: 1,
+            supports_5ghz: true,
+        },
+        discovery_timeout_ms: 5000,
+        handshake_timeout_ms: 3000,
+    }
+}
+
+priv fn iccoa_test_handover(port: u16) -> transport.WifiHandover {
+    transport.WifiHandover {
+        session_id: 0xAABBCCDD,
+        ssid: "TEST-CARLINK-5G",
+        passphrase: "synthetic-test-secret",
+        ip: transport.Ipv4Addr.localhost(),
+        control_port: port,
+        media_ports: [],
+        band: .Ghz5,
+    }
+}
+
+@derive(Copy, Eq)
+priv struct IccoaBoardStats {
+    priv now_ms: u64 = 1000
+    priv screen: core.Source = .Oem
+    priv audio: core.Source = .Oem
+    priv video_frames: u64 = 0
+    priv last_width: u16 = 0
+    priv last_height: u16 = 0
+    priv audio_packets: u64 = 0
+    priv audio_samples: u64 = 0
+    priv transitions: u64 = 0
+}
+
+priv service IccoaBoardProbe {
+    fn stats() -> IccoaBoardStats
+    fn advance_ms(delta: u64)
+}
+
+priv layer IccoaFakeBoard: core.Display, core.AudioOut, core.Clock, core.Log, IccoaBoardProbe {
+    let cell: std.cell.Cell<IccoaBoardStats> = std.cell.Cell.new(IccoaBoardStats {})
+    fn select(source: core.Source) {
+        let s = cell.get()
+        s.screen = source
+        cell.set(s)
+    }
+    fn route(source: core.Source) {
+        let s = cell.get()
+        s.audio = source
+        cell.set(s)
+    }
+    fn present(frame: core.VideoFrame) {
+        let s = cell.get()
+        s.video_frames += 1
+        s.last_width = frame.width
+        s.last_height = frame.height
+        cell.set(s)
+    }
+    fn play(pcm: core.AudioPcm) {
+        let s = cell.get()
+        s.audio_packets += 1
+        s.audio_samples += pcm.samples.len()
+        cell.set(s)
+    }
+    fn monotonic_ms() -> u64 { cell.get().now_ms }
+    fn transition(_at: u64, _before: core.SessionState, _after: core.SessionState, _ev: core.SessionEvent) {
+        let s = cell.get()
+        s.transitions += 1
+        cell.set(s)
+    }
+    fn stats() -> IccoaBoardStats { cell.get() }
+    fn advance_ms(delta: u64) {
+        let s = cell.get()
+        s.now_ms += delta
+        cell.set(s)
+    }
+}
+
+priv service IccoaInputQueue {
+    fn push(ev: core.InputEvent)
+}
+
+priv layer IccoaFakeInput: core.InputSource, IccoaInputQueue {
+    let state: std.sync.Mutex<Vec<core.InputEvent>> = std.sync.Mutex.new([])
+    fn push(ev: core.InputEvent) {
+        state.with(|mut q| { q.push(ev) })
+    }
+    fn poll() -> Option<core.InputEvent> {
+        state.with(|mut q| q.try_remove(0))
+    }
+}
+
+priv fn iccoa_encode_pcm_le_i16(samples: [i16]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(samples.len() * 2)
+    let i: u64 = 0
+    while i < samples.len() {
+        out.push_u16_le(samples[i].to_u16())
+        i += 1
+    }
+    out
+}
+
+priv fn recv_iccoa_frames(fd: view std.os.Fd, mut dec: IccoaDecoder) -> Vec<IccoaFrame>
+    needs { std.sys.Net }
+    fails { transport.TransportError } {
+    let buf = std.bytes.Bytes.new()
+    let avail = std.sys.Net.readable(fd) catch {
+        err => {
+            if err.kind == .WouldBlock { 0 } else { fail .LinkLost }
+        },
+    }
+    if avail > 0 {
+        let _n = std.sys.Net.recv_upto(fd, mut buf, 65536) catch { _ => fail .LinkLost }
+        dec.push(buf.into_vec())?
+    }
+    let out: Vec<IccoaFrame> = []
+    while true {
+        let maybe = dec.next_frame()?
+        let .Some(f) = maybe else { break }
+        out.push(f)
+    }
+    out
+}
+
+test "iccoa wire codec handles splits, coalescing, capabilities, and bad headers" {
+    let auth = encode_iccoa_frame(.AuthHello, 0, encode_auth_session(0x12345678))?
+    let caps_payload = encode_feature_pairs([
+        ("phone", "xiaomi_carlink"),
+        ("display", "1280x480"),
+    ])?
+    let caps = encode_iccoa_frame(.CapabilityAck, 0, caps_payload)?
+    let combined: Vec<u8> = []
+    combined.push_bytes(auth)
+    combined.push_bytes(caps)
+
+    let dec = IccoaDecoder.new()
+    let pos: u64 = 0
+    let frames: Vec<IccoaFrame> = []
+    while pos < combined.len() {
+        let end = if pos + 5 < combined.len() { pos + 5 } else { combined.len() }
+        dec.push(combined[pos..end])?
+        while true {
+            let .Some(fr) = dec.next_frame()? else { break }
+            frames.push(fr)
+        }
+        pos = end
+    }
+    assert frames.len() == 2
+    assert frames[0].msg_type == .AuthHello
+    assert decode_auth_session(frames[0].payload)? == 0x12345678
+    assert frames[1].msg_type == .CapabilityAck
+    let table = IccoaCapabilities.decode(frames[1].payload, iccoa_test_key())?
+    assert table.len() == 2
+    assert table.get("phone") == .Some("xiaomi_carlink")
+    assert table.get("display") == .Some("1280x480")
+
+    // Bad magic must fail immediately.
+    let bad = IccoaDecoder.new()
+    bad.push([0x00, 0x00, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0])?
+    assert (try bad.next_frame()).err() == .Some(.InvalidHeader)
+
+    // Oversized control payload must fail.
+    let big = IccoaDecoder.new()
+    big.push([0x49, 0x43, 1, 0, 0, 1, 0, 0, 0x00, 0x02, 0x00, 0x00])?
+    assert (try big.next_frame()).err() == .Some(.FrameTooLarge)
+}
+
+test "iccoa wireless session streams over wifi tcp, handles input, heartbeat, and leaks zero sockets" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(9201), std.sys.ListenOptions { backlog: 2 })?
+        defer std.sys.Net.close_quiet(move listener)
+        provide { transport.MockWireless, transport.WifiTcp([9201]), IccoaFakeBoard, IccoaFakeInput } {
+            let rx = IccoaReceiver.new(iccoa_test_config(), .VirtualCursor, .Rotary, iccoa_test_key())
+            rx.start()
+            assert rx.stage == .Advertising
+            assert rx.session.state() == .Discovering
+            assert transport.MockWirelessControl.is_advertising()
+
+            // No handover yet -> stays in Advertising.
+            rx.poll_and_step()
+            assert rx.stage == .Advertising
+
+            let hw = iccoa_test_handover(9201)
+            transport.MockWirelessControl.queue_handover(hw)
+            rx.poll_and_step()
+            assert rx.stage == .Handshaking
+            assert rx.session.state() == .Handshaking
+            assert !transport.MockWirelessControl.is_advertising()
+            assert transport.MockWirelessControl.wifi_active()
+
+            let phone = std.sys.Net.accept(listener)?
+            defer std.sys.Net.close_quiet(move phone)
+            let pdec = IccoaDecoder.new()
+            let hello = recv_iccoa_frames(phone, mut pdec)?
+            assert hello.len() == 2
+            assert hello[0].msg_type == .AuthHello
+            assert decode_auth_session(hello[0].payload)? == 0xAABBCCDD
+            assert hello[1].msg_type == .CapabilityExchange
+
+            // Phone replies with AuthAck, CapabilityAck, and SessionStart.
+            let cap_ack = encode_feature_pairs([("rom", "hyperos_cn"), ("lang", "zh")])?
+            std.sys.Net.send(phone, encode_iccoa_frame(.AuthAck, 0, encode_auth_session(0xAABBCCDD))?)?
+            std.sys.Net.send(phone, encode_iccoa_frame(.CapabilityAck, 0, cap_ack)?)?
+            std.sys.Net.send(phone, encode_iccoa_frame(.SessionStart, 0, [])?)?
+            rx.poll_and_step()
+            assert rx.stage == .Ready
+            assert rx.session.state() == .Streaming
+            assert rx.phone_caps.get("rom") == .Some("hyperos_cn")
+            assert IccoaBoardProbe.stats().screen == .Projection
+
+            // Phone sends H.264 video chunk + media PCM + TTS PCM + heartbeat.
+            let v_payload = encode_iccoa_media(16, [0x00, 0x00, 0x00, 0x01, 0x65])?
+            let m_payload = encode_iccoa_media(32, iccoa_encode_pcm_le_i16([100, -200, 300, -400]))?
+            let t_payload = encode_iccoa_media(48, iccoa_encode_pcm_le_i16([50, -50]))?
+            std.sys.Net.send(phone, encode_iccoa_frame(.VideoStream, 0, v_payload)?)?
+            std.sys.Net.send(phone, encode_iccoa_frame(.MediaAudioStream, 0, m_payload)?)?
+            std.sys.Net.send(phone, encode_iccoa_frame(.TtsAudioStream, 0, t_payload)?)?
+            std.sys.Net.send(phone, encode_iccoa_frame(.Heartbeat, 0, [7, 8])?)?
+            rx.poll_and_step()
+
+            let st = IccoaBoardProbe.stats()
+            assert st.video_frames == 1
+            assert st.last_width == 1280
+            assert st.last_height == 480
+            assert st.audio_packets == 2
+            assert st.audio_samples == 6
+
+            let hb_replies = recv_iccoa_frames(phone, mut pdec)?
+            assert hb_replies.len() == 1
+            assert hb_replies[0].msg_type == .HeartbeatAck
+            assert hb_replies[0].payload == [7, 8]
+
+            // Virtual cursor move + click maps to InputTouch inside 1280x480.
+            IccoaInputQueue.push(.TurnRight)
+            rx.poll_and_step()
+            IccoaInputQueue.push(.Press)
+            rx.poll_and_step()
+            let touches = recv_iccoa_frames(phone, mut pdec)?
+            assert touches.len() == 1
+            assert touches[0].msg_type == .InputTouch
+            let pt = decode_touch_click(touches[0].payload)?
+            assert pt.x == 680
+            assert pt.y == 240
+
+            rx.stop()
+            assert rx.stage == .Idle
+            assert rx.session.state() == .Idle
+            assert !transport.MockWirelessControl.wifi_active()
+            assert IccoaBoardProbe.stats().screen == .Oem
+        }
+        assert std.sim.NetCtrl.open_socket_count() == 1
+    }
+}
+
+test "iccoa oem override pauses during handshake and streaming and resumes only on fresh BackLong" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(9202), std.sys.ListenOptions { backlog: 2 })?
+        defer std.sys.Net.close_quiet(move listener)
+        provide { transport.MockWireless, transport.WifiTcp([9202]), IccoaFakeBoard, IccoaFakeInput } {
+            let rx = IccoaReceiver.new(iccoa_test_config(), .HardKey, .Rotary, iccoa_test_key())
+            rx.start()
+            transport.MockWirelessControl.queue_handover(iccoa_test_handover(9202))
+            rx.poll_and_step()
+            assert rx.stage == .Handshaking
+
+            let phone = std.sys.Net.accept(listener)?
+            defer std.sys.Net.close_quiet(move phone)
+            let pdec = IccoaDecoder.new()
+            let _hello = recv_iccoa_frames(phone, mut pdec)?
+
+            // PDC fires while handshaking; SessionStart must land in Backgrounded and send SessionPause.
+            IccoaInputQueue.push(.Pdc(true))
+            std.sys.Net.send(phone, encode_iccoa_frame(.AuthAck, 0, encode_auth_session(0xAABBCCDD))?)?
+            std.sys.Net.send(phone, encode_iccoa_frame(.SessionStart, 0, [])?)?
+            rx.poll_and_step()
+            assert rx.stage == .Ready
+            assert rx.session.state() == .Backgrounded
+            assert IccoaBoardProbe.stats().screen == .Oem
+
+            let pause1 = recv_iccoa_frames(phone, mut pdec)?
+            assert pause1.len() == 1
+            assert pause1[0].msg_type == .SessionPause
+
+            // Late video while Backgrounded must be dropped.
+            let late_v = encode_iccoa_media(100, [0x01, 0x02])?
+            std.sys.Net.send(phone, encode_iccoa_frame(.VideoStream, 0, late_v)?)?
+            rx.poll_and_step()
+            assert IccoaBoardProbe.stats().video_frames == 0
+
+            // Clear PDC without BackLong -> stays Backgrounded.
+            IccoaInputQueue.push(.Pdc(false))
+            rx.poll_and_step()
+            assert rx.session.state() == .Backgrounded
+
+            // Fresh BackLong resumes projection and sends SessionResume.
+            IccoaInputQueue.push(.BackLong)
+            rx.poll_and_step()
+            assert rx.session.state() == .Streaming
+            assert IccoaBoardProbe.stats().screen == .Projection
+            let resume_msg = recv_iccoa_frames(phone, mut pdec)?
+            assert resume_msg.len() == 1
+            assert resume_msg[0].msg_type == .SessionResume
+
+            // MENU overrides Streaming immediately.
+            IccoaInputQueue.push(.Menu)
+            rx.poll_and_step()
+            assert rx.session.state() == .Backgrounded
+            assert IccoaBoardProbe.stats().screen == .Oem
+            let pause2 = recv_iccoa_frames(phone, mut pdec)?
+            assert pause2.len() == 1
+            assert pause2[0].msg_type == .SessionPause
+
+            rx.stop()
+        }
+        assert std.sim.NetCtrl.open_socket_count() == 1
+    }
+}
+
+test "iccoa handover timeout, wifi failure, and invalid handover fall back cleanly to Idle without leaking secrets" {
+    provide { transport.MockWireless, transport.MemoryLink, IccoaFakeBoard, IccoaFakeInput } {
+        // Case 1: Discovery timeout -> clean Idle with readable error.
+        let rx = IccoaReceiver.new(iccoa_test_config(), .HardKey, .Rotary, iccoa_test_key())
+        rx.start()
+        assert rx.stage == .Advertising
+        IccoaBoardProbe.advance_ms(5000)
+        rx.poll_and_step()
+        assert rx.stage == .Idle
+        assert rx.session.state() == .Idle
+        assert !transport.MockWirelessControl.is_advertising()
+        assert rx.last_error == .Some("BLE/BT discovery timed out waiting for Wi-Fi handover")
+
+        // Case 2: Wi-Fi AP unavailable -> clean Idle without exposing passphrase.
+        rx.start()
+        let hw = iccoa_test_handover(9203)
+        transport.MockWirelessControl.queue_handover(hw)
+        transport.MockWirelessControl.fail_next_wifi(.WifiUnavailable)
+        rx.poll_and_step()
+        assert rx.stage == .Idle
+        assert rx.session.state() == .Idle
+        assert !transport.MockWirelessControl.wifi_active()
+        assert rx.last_error == .Some("Wi-Fi AP unavailable for wireless projection handover")
+
+        // Case 3: Invalid handover metadata -> rejected before Wi-Fi AP activation.
+        rx.start()
+        let bad = iccoa_test_handover(9204)
+        bad.passphrase = "123"
+        transport.MockWirelessControl.queue_handover(bad)
+        rx.poll_and_step()
+        assert rx.stage == .Idle
+        assert rx.session.state() == .Idle
+        assert !transport.MockWirelessControl.wifi_active()
+        assert rx.last_error == .Some("Invalid Wi-Fi handover metadata received over BLE/BT")
+    }
+}

@@ -1,0 +1,243 @@
+namespace transport
+
+/// Errors emitted by BLE/BT discovery, handover validation, and Wi-Fi AP management.
+@derive(Copy, Eq, Hash, Show)
+pub enum WirelessError {
+    NotAdvertising,
+    AlreadyAdvertising,
+    InvalidHandover,
+    HandoverTimeout,
+    WifiUnavailable,
+    LinkFailed,
+}
+
+/// Map wireless discovery/handover errors onto the core session error vocabulary.
+pub fn WirelessError.to_core(e: WirelessError) -> core.ConnectionError {
+    match e {
+        .HandoverTimeout => .Timeout,
+        .InvalidHandover => .InvalidFrame,
+        .WifiUnavailable | .LinkFailed => .LinkLost,
+        .NotAdvertising | .AlreadyAdvertising => .DeviceFault,
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum WifiBand {
+    Ghz2_4,
+    Ghz5,
+}
+
+/// Validated IPv4 address used inside wireless handover payloads.
+@derive(Copy, Eq, Hash, Show)
+pub struct Ipv4Addr {
+    pub a: u8
+    pub b: u8
+    pub c: u8
+    pub d: u8
+}
+
+pub fn Ipv4Addr.localhost() -> Ipv4Addr {
+    Ipv4Addr { a: 127, b: 0, c: 0, d: 1 }
+}
+
+/// Reject unspecified (`0.0.0.0`), broadcast (`255.255.255.255`), and multicast (`>= 224`).
+pub fn Ipv4Addr.is_valid_unicast(ip: Ipv4Addr) -> bool {
+    if ip.a == 0 || ip.a >= 224 { return false }
+    true
+}
+
+/// BLE/BT advertisement metadata broadcast to discover Xiaomi CarWith / ICCOA CarLink phones.
+@derive(Eq)
+pub struct BleAdvertisement {
+    pub car_name: str
+    pub manufacturer_id: u16
+    pub service_uuid16: u16
+    pub protocol_version: u8
+    pub supports_5ghz: bool
+}
+
+/// Wi-Fi session handover parameters received over BLE/BT discovery.
+/// Do NOT embed real SSIDs or passphrases in the repository.
+@derive(Eq)
+pub struct WifiHandover {
+    pub session_id: u32
+    pub ssid: str
+    pub passphrase: str
+    pub ip: Ipv4Addr
+    pub control_port: u16
+    pub media_ports: Vec<u16>
+    pub band: WifiBand
+}
+
+/// Strictly validate untrusted handover metadata before bringing up Wi-Fi or opening sockets.
+pub fn WifiHandover.validate(h: WifiHandover) fails { WirelessError } {
+    if h.session_id == 0 { fail .InvalidHandover }
+    let ssid_len = std.bytes.of_str(h.ssid).len()
+    if ssid_len == 0 || ssid_len > 32 { fail .InvalidHandover }
+    let pass_len = std.bytes.of_str(h.passphrase).len()
+    if pass_len < 8 || pass_len > 63 { fail .InvalidHandover }
+    if !h.ip.is_valid_unicast() { fail .InvalidHandover }
+    if h.control_port == 0 { fail .InvalidHandover }
+
+    let i: u64 = 0
+    while i < h.media_ports.len() {
+        let p = h.media_ports[i]
+        if p == 0 || p == h.control_port { fail .InvalidHandover }
+        let j: u64 = i + 1
+        while j < h.media_ports.len() {
+            if h.media_ports[j] == p { fail .InvalidHandover }
+            j += 1
+        }
+        i += 1
+    }
+}
+
+@derive(Eq)
+pub enum DiscoveryPoll {
+    Waiting,
+    Handover(WifiHandover),
+    Cancelled,
+}
+
+/// BLE/BT discovery & handover control service (video never runs over Bluetooth).
+pub service BleDiscovery {
+    fn start_advertising(adv: BleAdvertisement) fails { WirelessError }
+    fn poll_handover() -> DiscoveryPoll fails { WirelessError }
+    fn stop_advertising()
+}
+
+/// Wi-Fi AP / Wi-Fi Direct lifecycle service for the high-bandwidth projection stream.
+pub service WifiAp {
+    fn activate(handover: WifiHandover) fails { WirelessError }
+    fn deactivate()
+    fn is_active() -> bool
+}
+
+/// Deterministic test harness state for `MockWireless`.
+pub struct MockWirelessState {
+    pub advertising: bool = false
+    pub wifi_on: bool = false
+    pub last_adv: Option<BleAdvertisement> = .None
+    pub last_hw: Option<WifiHandover> = .None
+    pub queue: Vec<DiscoveryPoll> = []
+    pub next_adv_err: Option<WirelessError> = .None
+    pub next_poll_err: Option<WirelessError> = .None
+    pub next_wifi_err: Option<WirelessError> = .None
+}
+
+pub fn MockWirelessState.new() -> MockWirelessState {
+    MockWirelessState {}
+}
+
+pub service MockWirelessControl {
+    fn queue_handover(hw: WifiHandover)
+    fn queue_cancelled()
+    fn fail_next_adv(err: WirelessError)
+    fn fail_next_poll(err: WirelessError)
+    fn fail_next_wifi(err: WirelessError)
+    fn is_advertising() -> bool
+    fn wifi_active() -> bool
+    fn last_handover() -> Option<WifiHandover>
+}
+
+/// Pure, deterministic mock layer for BLE/BT discovery and Wi-Fi AP handover tests.
+pub layer MockWireless: BleDiscovery, WifiAp, MockWirelessControl {
+    let state: std.sync.Mutex<MockWirelessState> = std.sync.Mutex.new(MockWirelessState.new())
+
+    fn start_advertising(adv: BleAdvertisement) fails { WirelessError } {
+        state.with(|mut s| {
+            if s.next_adv_err is .Some(err) {
+                s.next_adv_err = .None
+                fail err
+            }
+            if s.advertising { fail .AlreadyAdvertising }
+            s.advertising = true
+            s.last_adv = .Some(adv.clone())
+        })
+    }
+
+    fn poll_handover() -> DiscoveryPoll fails { WirelessError } {
+        state.with(|mut s| {
+            if s.next_poll_err is .Some(err) {
+                s.next_poll_err = .None
+                fail err
+            }
+            if !s.advertising { fail .NotAdvertising }
+            if s.queue.try_remove(0) is .Some(item) {
+                item
+            } else {
+                .Waiting
+            }
+        })
+    }
+
+    fn stop_advertising() {
+        state.with(|mut s| {
+            s.advertising = false
+        })
+    }
+
+    fn activate(handover: WifiHandover) fails { WirelessError } {
+        state.with(|mut s| {
+            if s.next_wifi_err is .Some(err) {
+                s.next_wifi_err = .None
+                fail err
+            }
+            handover.validate()?
+            s.wifi_on = true
+            s.last_hw = .Some(handover.clone())
+        })
+    }
+
+    fn deactivate() {
+        state.with(|mut s| {
+            s.wifi_on = false
+        })
+    }
+
+    fn is_active() -> bool {
+        state.with(|mut s| s.wifi_on)
+    }
+
+    fn queue_handover(hw: WifiHandover) {
+        state.with(|mut s| {
+            s.queue.push(.Handover(hw.clone()))
+        })
+    }
+
+    fn queue_cancelled() {
+        state.with(|mut s| {
+            s.queue.push(.Cancelled)
+        })
+    }
+
+    fn fail_next_adv(err: WirelessError) {
+        state.with(|mut s| {
+            s.next_adv_err = .Some(err)
+        })
+    }
+
+    fn fail_next_poll(err: WirelessError) {
+        state.with(|mut s| {
+            s.next_poll_err = .Some(err)
+        })
+    }
+
+    fn fail_next_wifi(err: WirelessError) {
+        state.with(|mut s| {
+            s.next_wifi_err = .Some(err)
+        })
+    }
+
+    fn is_advertising() -> bool {
+        state.with(|mut s| s.advertising)
+    }
+
+    fn wifi_active() -> bool {
+        state.with(|mut s| s.wifi_on)
+    }
+
+    fn last_handover() -> Option<WifiHandover> {
+        state.with(|mut s| s.last_hw.clone())
+    }
+}

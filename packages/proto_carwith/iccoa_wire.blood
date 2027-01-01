@@ -1,0 +1,228 @@
+namespace proto_carwith
+
+/// ICCOA CarLink frame header (12-byte BE):
+///   [0..2]  u16 magic (`0x4943`, "IC")
+///   [2]     u8  version (`1`)
+///   [3]     u8  flags
+///   [4..6]  u16 msg_type
+///   [6..8]  u16 reserved (must be 0)
+///   [8..12] u32 payload_len
+pub const ICCOA_MAGIC: u16 = 0x4943
+pub const ICCOA_VERSION: u8 = 1
+pub const ICCOA_HEADER_LEN: u64 = 12
+pub const ICCOA_MAX_CTRL_PAYLOAD: u64 = 65536
+pub const ICCOA_MAX_MEDIA_PAYLOAD: u64 = 2097152
+pub const ICCOA_MAX_CAP_ENTRIES: u64 = 64
+
+/// ICCOA CarLink message types (control, media streams, and touch/key input).
+@derive(Copy, Eq, Hash, Show)
+pub enum IccoaMsgType {
+    AuthHello,
+    AuthAck,
+    CapabilityExchange,
+    CapabilityAck,
+    SessionStart,
+    SessionPause,
+    SessionResume,
+    Heartbeat,
+    HeartbeatAck,
+    SessionStop,
+    VideoStream,
+    MediaAudioStream,
+    TtsAudioStream,
+    InputTouch,
+    InputKey,
+}
+
+pub fn IccoaMsgType.code(t: IccoaMsgType) -> u16 {
+    match t {
+        .AuthHello => 0x0001,
+        .AuthAck => 0x0002,
+        .CapabilityExchange => 0x0003,
+        .CapabilityAck => 0x0004,
+        .SessionStart => 0x0005,
+        .SessionPause => 0x0006,
+        .SessionResume => 0x0007,
+        .Heartbeat => 0x0008,
+        .HeartbeatAck => 0x0009,
+        .SessionStop => 0x000A,
+        .VideoStream => 0x0101,
+        .MediaAudioStream => 0x0102,
+        .TtsAudioStream => 0x0103,
+        .InputTouch => 0x0201,
+        .InputKey => 0x0202,
+    }
+}
+
+pub fn IccoaMsgType.from_code(code: u16) -> Option<IccoaMsgType> {
+    match code {
+        0x0001 => .Some(.AuthHello),
+        0x0002 => .Some(.AuthAck),
+        0x0003 => .Some(.CapabilityExchange),
+        0x0004 => .Some(.CapabilityAck),
+        0x0005 => .Some(.SessionStart),
+        0x0006 => .Some(.SessionPause),
+        0x0007 => .Some(.SessionResume),
+        0x0008 => .Some(.Heartbeat),
+        0x0009 => .Some(.HeartbeatAck),
+        0x000A => .Some(.SessionStop),
+        0x0101 => .Some(.VideoStream),
+        0x0102 => .Some(.MediaAudioStream),
+        0x0103 => .Some(.TtsAudioStream),
+        0x0201 => .Some(.InputTouch),
+        0x0202 => .Some(.InputKey),
+        _ => .None,
+    }
+}
+
+pub fn IccoaMsgType.is_media(t: IccoaMsgType) -> bool {
+    match t {
+        .VideoStream | .MediaAudioStream | .TtsAudioStream => true,
+        _ => false,
+    }
+}
+
+@derive(Eq)
+pub struct IccoaFrame {
+    pub msg_type: IccoaMsgType
+    pub flags: u8
+    pub payload: Vec<u8>
+}
+
+pub fn encode_iccoa_frame(msg_type: IccoaMsgType, flags: u8, payload: [u8]) -> Vec<u8>
+    fails { transport.TransportError } {
+    let limit = if msg_type.is_media() { ICCOA_MAX_MEDIA_PAYLOAD } else { ICCOA_MAX_CTRL_PAYLOAD }
+    if payload.len() > limit { fail .FrameTooLarge }
+    let out: Vec<u8> = Vec.with_capacity<u8>(ICCOA_HEADER_LEN + payload.len())
+    out.push_u16_be(ICCOA_MAGIC)
+    out.push_byte(ICCOA_VERSION)
+    out.push_byte(flags)
+    out.push_u16_be(msg_type.code())
+    out.push_u16_be(0)
+    out.push_u32_be(payload.len().to_u32())
+    out.push_bytes(payload)
+    out
+}
+
+/// Streaming decoder handling arbitrary TCP splits and coalesced ICCOA CarLink frames.
+pub struct IccoaDecoder {
+    priv buf: Vec<u8> = []
+}
+
+pub fn IccoaDecoder.new() -> IccoaDecoder {
+    IccoaDecoder {}
+}
+
+pub fn IccoaDecoder.buffered_len(d: IccoaDecoder) -> u64 {
+    d.buf.len()
+}
+
+pub fn IccoaDecoder.push(mut d: IccoaDecoder, chunk: [u8]) fails { transport.TransportError } {
+    transport.append_bounded(mut d.buf, chunk, ICCOA_HEADER_LEN + ICCOA_MAX_MEDIA_PAYLOAD)?
+}
+
+pub fn IccoaDecoder.next_frame(mut d: IccoaDecoder) -> Option<IccoaFrame>
+    fails { transport.TransportError } {
+    if d.buf.len() < ICCOA_HEADER_LEN { return .None }
+    let magic = transport.read_u16_be(d.buf, 0)?
+    if magic != ICCOA_MAGIC { fail .InvalidHeader }
+    let version = d.buf[2]
+    if version != ICCOA_VERSION { fail .InvalidHeader }
+    let flags = d.buf[3]
+    let raw_type = transport.read_u16_be(d.buf, 4)?
+    let reserved = transport.read_u16_be(d.buf, 6)?
+    if reserved != 0 { fail .InvalidHeader }
+    let msg_type = match IccoaMsgType.from_code(raw_type) {
+        .Some(t) => t,
+        .None => fail .InvalidHeader,
+    }
+    let payload_len = transport.read_u32_be(d.buf, 8)?.to_u64()
+    let limit = if msg_type.is_media() { ICCOA_MAX_MEDIA_PAYLOAD } else { ICCOA_MAX_CTRL_PAYLOAD }
+    if payload_len > limit { fail .FrameTooLarge }
+    let total = ICCOA_HEADER_LEN + payload_len
+    if d.buf.len() < total { return .None }
+    let payload = transport.slice_checked(d.buf, ICCOA_HEADER_LEN, payload_len)?
+    let _discard = transport.drain_front(mut d.buf, total)?
+    .Some(IccoaFrame { msg_type: msg_type, flags: flags, payload: payload })
+}
+
+/// Untrusted ICCOA CarLink capabilities backed by `std.SecureMap` (SipHash-1-3).
+pub struct IccoaCapabilities {
+    priv map: std.SecureMap<str, str>
+}
+
+pub fn IccoaCapabilities.new(key: std.crypto.SipKey) -> IccoaCapabilities {
+    IccoaCapabilities { map: std.SecureMap.with_key<str, str>(key) }
+}
+
+pub fn IccoaCapabilities.decode(payload: [u8], key: std.crypto.SipKey) -> IccoaCapabilities
+    fails { transport.TransportError } {
+    if payload.len() < 2 { fail .TruncatedFrame }
+    let count = transport.read_u16_be(payload, 0)?.to_u64()
+    if count > ICCOA_MAX_CAP_ENTRIES { fail .FrameTooLarge }
+    let map: std.SecureMap<str, str> = std.SecureMap.with_key<str, str>(key)
+    let pos: u64 = 2
+    let i: u64 = 0
+    while i < count {
+        let klen = transport.read_u16_be(payload, pos)?.to_u64()
+        pos += 2
+        let kbytes = transport.slice_checked(payload, pos, klen)?
+        pos += klen
+        let vlen = transport.read_u16_be(payload, pos)?.to_u64()
+        pos += 2
+        let vbytes = transport.slice_checked(payload, pos, vlen)?
+        pos += vlen
+        let k = std.bytes.Bytes.from_vec(move kbytes).into_str() catch {
+            _ => fail .InvalidHeader,
+        }
+        let v = std.bytes.Bytes.from_vec(move vbytes).into_str() catch {
+            _ => fail .InvalidHeader,
+        }
+        map.insert(move k, move v)
+        i += 1
+    }
+    if pos != payload.len() { fail .InvalidHeader }
+    IccoaCapabilities { map: map }
+}
+
+pub fn IccoaCapabilities.len(c: IccoaCapabilities) -> u64 { c.map.len() }
+
+pub fn IccoaCapabilities.get(c: IccoaCapabilities, key: str) -> Option<str> {
+    c.map.get_cloned_str(key)
+}
+
+pub fn encode_auth_session(session_id: u32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(4)
+    out.push_u32_be(session_id)
+    out
+}
+
+pub fn decode_auth_session(data: [u8]) -> u32 fails { transport.TransportError } {
+    if data.len() != 4 { fail .InvalidHeader }
+    transport.read_u32_be(data, 0)?
+}
+
+/// Encode an ICCOA media payload with a 4-byte BE millisecond timestamp prefix.
+pub fn encode_iccoa_media(timestamp_ms: u32, body: [u8]) -> Vec<u8>
+    fails { transport.TransportError } {
+    if body.len() > ICCOA_MAX_MEDIA_PAYLOAD - 4 { fail .FrameTooLarge }
+    let out: Vec<u8> = Vec.with_capacity<u8>(4 + body.len())
+    out.push_u32_be(timestamp_ms)
+    out.push_bytes(body)
+    out
+}
+
+pub fn decode_iccoa_media_ts(data: [u8]) -> u32 fails { transport.TransportError } {
+    if data.len() < 4 { fail .TruncatedFrame }
+    transport.read_u32_be(data, 0)?
+}
+
+/// Encode a shared `CarLifeInput` event into an ICCOA CarLink wire frame.
+pub fn encode_iccoa_input(mapped: CarLifeInput) -> Option<Vec<u8>>
+    fails { transport.TransportError } {
+    match mapped {
+        .TouchClick(pt) => .Some(encode_iccoa_frame(.InputTouch, 0, encode_touch_click(pt))?),
+        .HardKey(code) => .Some(encode_iccoa_frame(.InputKey, 0, encode_hard_key(code))?),
+        .CursorMoved(_) => .None,
+    }
+}

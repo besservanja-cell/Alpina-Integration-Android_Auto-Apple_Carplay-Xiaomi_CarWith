@@ -1,0 +1,132 @@
+namespace transport
+
+priv fn sample_handover() -> WifiHandover {
+    WifiHandover {
+        session_id: 0x01020304,
+        ssid: "TEST-CARLINK-5G",
+        passphrase: "synthetic-test-key",
+        ip: Ipv4Addr { a: 192, b: 168, c: 50, d: 2 },
+        control_port: 9001,
+        media_ports: [9002, 9003],
+        band: .Ghz5,
+    }
+}
+
+priv fn sample_adv() -> BleAdvertisement {
+    BleAdvertisement {
+        car_name: "ALPINA-B3-NBT",
+        manufacturer_id: 0x038F,
+        service_uuid16: 0xFE95,
+        protocol_version: 1,
+        supports_5ghz: true,
+    }
+}
+
+test "wifi handover validation accepts valid 5ghz payload and rejects malformed fields" {
+    let ok = sample_handover()
+    ok.validate()?
+
+    let bad_sid = sample_handover()
+    bad_sid.session_id = 0
+    assert (try bad_sid.validate()).err() == .Some(.InvalidHandover)
+
+    let bad_ssid = sample_handover()
+    bad_ssid.ssid = ""
+    assert (try bad_ssid.validate()).err() == .Some(.InvalidHandover)
+
+    let short_pass = sample_handover()
+    short_pass.passphrase = "short"
+    assert (try short_pass.validate()).err() == .Some(.InvalidHandover)
+
+    let bad_ip = sample_handover()
+    bad_ip.ip = Ipv4Addr { a: 0, b: 0, c: 0, d: 0 }
+    assert (try bad_ip.validate()).err() == .Some(.InvalidHandover)
+
+    let mcast_ip = sample_handover()
+    mcast_ip.ip = Ipv4Addr { a: 239, b: 0, c: 0, d: 1 }
+    assert (try mcast_ip.validate()).err() == .Some(.InvalidHandover)
+
+    let zero_port = sample_handover()
+    zero_port.control_port = 0
+    assert (try zero_port.validate()).err() == .Some(.InvalidHandover)
+
+    let collide_port = sample_handover()
+    collide_port.media_ports = [9001]
+    assert (try collide_port.validate()).err() == .Some(.InvalidHandover)
+
+    let dup_media = sample_handover()
+    dup_media.media_ports = [9002, 9002]
+    assert (try dup_media.validate()).err() == .Some(.InvalidHandover)
+
+    assert WirelessError.HandoverTimeout.to_core() == .Timeout
+    assert WirelessError.InvalidHandover.to_core() == .InvalidFrame
+    assert WirelessError.WifiUnavailable.to_core() == .LinkLost
+}
+
+test "mock wireless handles discovery lifecycle, handover queue, and injected failures" {
+    provide { MockWireless } {
+        assert !MockWirelessControl.is_advertising()
+        assert !MockWirelessControl.wifi_active()
+        assert (try BleDiscovery.poll_handover()).err() == .Some(.NotAdvertising)
+
+        BleDiscovery.start_advertising(sample_adv())?
+        assert MockWirelessControl.is_advertising()
+        assert (try BleDiscovery.start_advertising(sample_adv())).err() == .Some(.AlreadyAdvertising)
+        assert BleDiscovery.poll_handover()? == .Waiting
+
+        let hw = sample_handover()
+        MockWirelessControl.queue_handover(hw)
+        assert BleDiscovery.poll_handover()? == .Handover(hw.clone())
+
+        MockWirelessControl.queue_cancelled()
+        assert BleDiscovery.poll_handover()? == .Cancelled
+
+        WifiAp.activate(hw)?
+        assert MockWirelessControl.wifi_active()
+        assert WifiAp.is_active()
+        assert MockWirelessControl.last_handover() == .Some(hw.clone())
+
+        WifiAp.deactivate()
+        assert !MockWirelessControl.wifi_active()
+
+        MockWirelessControl.fail_next_wifi(.WifiUnavailable)
+        assert (try WifiAp.activate(hw)).err() == .Some(.WifiUnavailable)
+        assert !MockWirelessControl.wifi_active()
+
+        BleDiscovery.stop_advertising()
+        assert !MockWirelessControl.is_advertising()
+
+        MockWirelessControl.fail_next_adv(.LinkFailed)
+        assert (try BleDiscovery.start_advertising(sample_adv())).err() == .Some(.LinkFailed)
+        assert !MockWirelessControl.is_advertising()
+    }
+}
+
+test "wifi tcp enforces mode, handles short writes, and leaks zero sockets" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(9100), std.sys.ListenOptions { backlog: 2 })?
+        defer std.sys.Net.close_quiet(move listener)
+        provide { WifiTcp([9100]) } {
+            assert (try Link.open(.ForwardedTcp, 1)).err() == .Some(.BadConfig)
+            assert (try Link.open(.Usb, 1)).err() == .Some(.BadConfig)
+            Link.open(.WifiTcp, 1)?
+            let peer = std.sys.Net.accept(listener)?
+            defer std.sys.Net.close_quiet(move peer)
+
+            std.sim.TapeCtrl.seed(7)
+            std.sim.NetCtrl.set_faults(std.sim.NetFaults { short_io: true })
+            Link.write(.Tcp(1), [1, 2, 3, 4, 5, 6, 7, 8])?
+            std.sim.NetCtrl.set_faults(std.sim.NetFaults.none())
+
+            let rx = std.bytes.Bytes.new()
+            assert std.sys.Net.recv(peer, mut rx)? == 8
+            assert rx.into_vec() == [1, 2, 3, 4, 5, 6, 7, 8]
+
+            std.sys.Net.send(peer, [42, 43])?
+            assert Link.read()? == .Data(Chunk { route: .Tcp(1), bytes: [42, 43] })
+            assert (try Link.write(.Usb, [9])).err() == .Some(.WrongRoute)
+            Link.close()
+        }
+        assert std.sim.NetCtrl.open_socket_count() == 1
+    }
+}

@@ -14,9 +14,20 @@ Spezifikation: [`docs/protocols/XIAOMI_CARWITH.md`](../../docs/protocols/XIAOMI_
   - `CarLifeReceiver`: 1280×480-Handshake, H.264-Video- und LE-i16-PCM-Audio-Weiterleitung an `core.Session`, Input-Rückkanal auf Spur 6.
   - Sofortiges `GoToBackground` + `VideoEncoderPause` bei `PDC`/`Reverse`/`Warning`/`MENU`; sicheres Landen in `Backgrounded`, falls ein OEM-Override schon während des Handshakes eintrifft; `GoToForeground` + `VideoEncoderStart` erst nach erneutem `BackLong`.
 
+## Umgesetzt in M3b (ICCOA CarLink – BLE/BT Discovery → Wi-Fi)
+- **`iccoa_wire.blood`:**
+  - 12-Byte-BE-Framing (`magic=0x4943`, `version=1`, `flags`, `msg_type`, `reserved=0`, `payload_len`), Streaming-`IccoaDecoder` für Splits & coalesced Frames.
+  - `IccoaCapabilities` auf Basis von **`std.SecureMap<str, str>`** (SipHash-1-3) gegen HashDoS.
+  - Auth-Session-ID-, Media-Zeitstempel- und Input-Helfer (`encode_iccoa_input` teilt `CarLifeInput` aus `input_mapper.blood`).
+- **`iccoa_session.blood`:**
+  - `IccoaReceiver`: BLE/BT-Discovery (`BleDiscovery`), strikte Validierung der `WifiHandover`-Parameter, `WifiAp`-Aktivierung und Wechsel in `transport.Link` (`Mode.WifiTcp`, Spur 1).
+  - Nutzt die gemeinsamen Video-/Audio-/Input-Pipeline-Typen aus M3a (`VideoConfig`, `AudioConfig`, `decode_pcm_i16`, `InputMode`, `Cursor`, `map_key`).
+  - Sofortiges `SessionPause` bei `PDC`/`Reverse`/`Warning`/`MENU` (auch während Discovery/Handover/Handshake); `SessionResume` erst nach erneutem `BackLong`.
+  - Sauberer Fallback nach `Idle` mit lesbarer Fehlermeldung (ohne Klartext-Passphrase) bei Discovery-Timeout, Handshake-Timeout, Abbruch, ungültigem Handover oder fehlendem WLAN.
+
 ## Capabilities
-- `caps: [.Net]`, `test_caps: [.Net]` (Capability-Obergrenze für die Abhängigkeit `transport`; die Protokolllogik in `carlife_wire.blood`, `input_mapper.blood` und `carlife_session.blood` nutzt selbst nur den `transport.Link`-Service und kein direktes `std.sys.Net`).
+- `caps: [.Net]`, `test_caps: [.Net]` (Capability-Obergrenze für die Abhängigkeit `transport`; die Protokolllogik selbst nutzt nur `transport.Link`, `transport.BleDiscovery` und `transport.WifiAp` ohne direktes `std.sys.Net`).
 
 ## Noch offen
 - Reiner Labortest / Feldtest am Laptop mit dem echten **Xiaomi 18 Pro Max (China-ROM)** (Build-Nummer in `docs/ZIELKLAERUNG.md` nachtragen).
-- **M3b – ICCOA CarLink:** BLE/BT Discovery → Wi-Fi Direct / AP Session-Aufbau.
+- Reale Bluetooth-/WLAN-Host-Anbindung für den Wireless-Test.

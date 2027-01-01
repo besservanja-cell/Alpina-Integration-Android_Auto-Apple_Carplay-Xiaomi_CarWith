@@ -26,6 +26,7 @@ pub fn TransportError.to_core(e: TransportError) -> core.ConnectionError {
 pub enum Mode {
     Usb,
     ForwardedTcp,
+    WifiTcp,
 }
 
 /// Lane numbers for forwarded TCP connections are 1-indexed (`1..=lanes`).
@@ -232,6 +233,116 @@ pub layer ForwardedTcp(ports: Vec<u16>): Link needs { std.sys.Net } {
     }
 }
 
+/// Multi-lane TCP transport for wireless Wi-Fi Direct / AP streaming sessions.
+/// Reuses the same non-blocking socket state and cleanup guarantees as `ForwardedTcp`,
+/// while strictly requiring `Mode.WifiTcp`.
+pub layer WifiTcp(ports: Vec<u16>): Link needs { std.sys.Net } {
+    let state: std.sync.Shared<std.sync.Mutex<TcpState>> = std.sync.Shared.new_mutex(TcpState {})
+    defer release_tcp(move state)
+
+    fn open(mode: Mode, lanes: u8) fails { TransportError } {
+        if mode != .WifiTcp || !validate_tcp_ports(ports, lanes) {
+            fail .BadConfig
+        }
+        let already_open = state.with_mutex(|mut s| s.open)
+        if already_open { fail .Busy }
+
+        let opened: Vec<std.os.Fd> = Vec.new_linear<std.os.Fd>()
+        let i: u64 = 0
+        while i < ports.len() {
+            let addr = std.sys.SocketAddr.localhost(ports[i])
+            let fd = std.sys.Net.connect(addr, .None) catch {
+                _ => {
+                    close_vec_fds(move opened)
+                    fail .LinkLost
+                },
+            }
+            std.sys.Net.set_nonblocking(fd, true) catch {
+                _ => {
+                    std.sys.Net.close_quiet(move fd)
+                    close_vec_fds(move opened)
+                    fail .LinkLost
+                },
+            }
+            opened.push_linear(move fd)
+            i += 1
+        }
+
+        state.with_mutex(|mut s| {
+            close_all_fds(mut s)
+            opened.drain_with(|move fd| {
+                s.fds.push_linear(move fd)
+            })
+            s.open = true
+            s.cursor = 0
+            s.eof_seen = false
+        })
+    }
+
+    fn read() -> ReadResult fails { TransportError } {
+        state.with_mutex(|mut s| {
+            if !s.open { fail .Closed }
+            if s.eof_seen { return .Eof }
+            let count = s.fds.len()
+            if count == 0 { fail .Closed }
+
+            let checked: u64 = 0
+            while checked < count {
+                let idx = (s.cursor + checked) % count
+                let avail = std.sys.Net.readable(s.fds[idx]) catch {
+                    _ => fail .LinkLost,
+                }
+                let buf = std.bytes.Bytes.new()
+                if avail > 0 {
+                    let n = std.sys.Net.recv_upto(s.fds[idx], mut buf, MAX_READ_CHUNK) catch {
+                        _ => fail .LinkLost,
+                    }
+                    s.cursor = (idx + 1) % count
+                    if n == 0 {
+                        s.eof_seen = true
+                        return .Eof
+                    }
+                    let lane: u8 = (idx + 1).to_u8()
+                    return .Data(Chunk { route: .Tcp(lane), bytes: buf.into_vec() })
+                }
+                let probe = std.sys.Net.recv_upto(s.fds[idx], mut buf, MAX_READ_CHUNK) catch {
+                    err => {
+                        if err.kind == .WouldBlock {
+                            checked += 1
+                            continue
+                        }
+                        fail .LinkLost
+                    },
+                }
+                s.cursor = (idx + 1) % count
+                if probe == 0 {
+                    s.eof_seen = true
+                    return .Eof
+                }
+                let lane: u8 = (idx + 1).to_u8()
+                return .Data(Chunk { route: .Tcp(lane), bytes: buf.into_vec() })
+            }
+            .Pending
+        })
+    }
+
+    fn write(route: Route, data: [u8]) fails { TransportError } {
+        state.with_mutex(|mut s| {
+            if !s.open { fail .Closed }
+            let .Tcp(lane) = route else { fail .WrongRoute }
+            if lane == 0 || lane.to_u64() > s.fds.len() { fail .UnknownLane }
+            let idx = lane.to_u64() - 1
+            drain_send(s.fds[idx], data)?
+        })
+    }
+
+    fn close() {
+        state.with_mutex(|mut s| {
+            close_all_fds(mut s)
+        })
+    }
+}
+
 /// Deterministic in-memory mock transport for pure protocol tests.
 pub struct MemoryHarness {
     pub open: bool = false
@@ -308,7 +419,7 @@ pub layer MemoryLink: Link, MemoryControl {
             }
             match (s.mode, route) {
                 (.Usb, .Usb) => {},
-                (.ForwardedTcp, .Tcp(lane)) => {
+                (.ForwardedTcp, .Tcp(lane)) | (.WifiTcp, .Tcp(lane)) => {
                     if lane == 0 || lane > s.lanes { fail .UnknownLane }
                 },
                 _ => { fail .WrongRoute },

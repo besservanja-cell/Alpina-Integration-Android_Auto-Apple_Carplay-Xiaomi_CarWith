@@ -86,3 +86,27 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
 - **M3b:** ICCOA CarLink Wireless (BLE/BT Discovery → Wi-Fi Direct / AP) in `packages/transport` & `packages/proto_carwith`.
 - **Realer Feldtest am Laptop:** Verbindungstest zwischen dem echten **Xiaomi 18 Pro Max (China-ROM)** und den Baidu-CarLife-Kanälen (HyperOS-Build in `docs/ZIELKLAERUNG.md` nachtragen).
 - `docs/research/` blieb unverändert. Keine realen Fahrzeug- oder Smartphone-Verbindungen getestet.
+
+## 2027-01-01 – Antigravity (M3b abgeschlossen – ICCOA CarLink Wireless)
+
+**Was wurde gemacht:**
+- **`packages/transport`:**
+  - `link.blood`: `Mode.WifiTcp` ergänzt, `MemoryLink.write` für `(.WifiTcp, .Tcp(lane))` erweitert und `layer WifiTcp(ports)` hinzugefügt (erzwingt `Mode.WifiTcp`, gleiche Validierung, nicht-blockierendes Round-Robin-Lesen und leak-freies Socket-Cleanup per `defer`).
+  - `wireless.blood`: `WirelessError` (inkl. `to_core()`), `WifiBand`, `Ipv4Addr` (inkl. `is_valid_unicast()`), `BleAdvertisement`, `WifiHandover` (inkl. strenger `validate()`-Prüfung ohne echte Secrets im Repo), `service BleDiscovery`, `service WifiAp` sowie `layer MockWireless` + `service MockWirelessControl` für deterministische Tests.
+  - `wireless_tests.blood`: 3 neue Tests für Handover-Validierung, `MockWireless`-Lebenszyklus/Fehler-Injektion und `WifiTcp` unter `std.sim.NetEnv` (0 geleakte Sockets).
+- **`packages/proto_carwith`:**
+  - `iccoa_wire.blood`: 12-Byte-BE-Framing (`magic=0x4943`, `version=1`), Streaming-`IccoaDecoder` (Splits, Coalescing, Bounds- & Header-Checks), `IccoaCapabilities` auf Basis von `std.SecureMap<str, str>` (SipHash-1-3), Auth-/Media-Zeitstempel-Helfer und `encode_iccoa_input` (teilt `CarLifeInput` aus M3a).
+  - `iccoa_session.blood`: `IccoaReceiver` für BLE/BT-Discovery → validierten Wi-Fi-Handover → `WifiTcp`-Streaming (nutzt `VideoConfig`, `AudioConfig`, `decode_pcm_i16`, `InputMode`, `Cursor`, `map_key` aus M3a). Sofortiges `SessionPause` bei `PDC`/`Reverse`/`Warning`/`MENU` (auch während Handover/Handshake), `SessionResume` erst nach erneutem `BackLong`, sauberer Fallback nach `Idle` mit lesbarer Fehlermeldung ohne Passphrase-Leak bei Timeout, Abbruch, ungültigem Handover oder `WifiUnavailable`.
+  - `iccoa_tests.blood`: 4 neue Tests (Wire-Codec/Capabilities, vollständige Wireless-Session über `MockWireless` + `WifiTcp` inkl. Video/Media/TTS/Heartbeat/Cursor-Touch und 0 geleakten Sockets, OEM-Override während Handshake & Streaming, Fallback-Pfade).
+- Paket-READMEs (`transport`, `proto_carwith`) und Root-`README.md` aktualisiert.
+
+**Testergebnisse (Blood 0.0.29, `--frozen`):**
+- `blood --frozen check`: `ok: check`
+- `BLOOD_NO_VERDICT_CACHE=1 blood --frozen test`: 43/43 bestanden (0 failed, 0 skipped, 0 refused)
+- `blood --frozen lint`: 0 Befunde
+- `blood --frozen build nbt_sim.main -o build/nbt_sim` + `./build/nbt_sim --replay packages/nbt_sim/examples/oem.json --headless`: `Replay OK (19 Ereignisse)`
+
+**Offene Punkte / Nächste Schritte:**
+- **Realer Feldtest am Laptop:** Verbindungstest zwischen dem echten **Xiaomi 18 Pro Max (China-ROM)** und `proto_carwith` (HyperOS-Build in `docs/ZIELKLAERUNG.md` nachtragen).
+- **M4:** Android Auto Empfänger (`packages/proto_android_auto`, Priorität 2), danach M5 (CarPlay), M6 (Read-Only ENET Deployer) und Phase B (M7–M9, Portierung nach C/C++ für QNX 6.5 x86).
+- `docs/research/` blieb unverändert. Keine realen Fahrzeug- oder Smartphone-Verbindungen getestet.
