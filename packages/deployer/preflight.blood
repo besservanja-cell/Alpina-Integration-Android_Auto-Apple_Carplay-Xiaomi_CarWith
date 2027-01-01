@@ -1,0 +1,104 @@
+namespace deployer
+
+/// Detected BMW headunit family (only `HuNbt` is supported for the 2013 Alpina B3 target).
+@derive(Copy, Eq, Hash, Show)
+pub enum HeadunitType {
+    HuNbt,
+    NbtEvo,
+    Cic,
+    EntryNav,
+    Unknown,
+}
+
+/// Detected navigation map family (`Next` corresponds to `HU_NBT`).
+@derive(Copy, Eq, Hash, Show)
+pub enum MapFamily {
+    Next,
+    Evo,
+    Move,
+    Route,
+    Premium,
+    Unknown,
+}
+
+/// Wireless hardware status reported by the read-only pre-flight probe.
+@derive(Copy, Eq, Hash, Show)
+pub enum WifiHardware {
+    InternalPresent,
+    NotDetected,
+    ExternalUsbDetected,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum DeployError {
+    UnsupportedHeadunit(HeadunitType),
+    UnsupportedMapFamily(MapFamily),
+    EmptySoftwareVersion,
+    InsufficientSpace,
+    TargetUnreachable,
+    ApprovalRequired,
+    BackupMissing,
+    BackupIncomplete,
+    ChecksumMismatch,
+    EmptyManifest,
+    DuplicateManifestPath,
+    InvalidPath,
+    WriteFailed,
+    RollbackFailed,
+}
+
+/// Read-only hardware and software snapshot collected from an ENET/SSH target.
+@derive(Eq)
+pub struct TargetInfo {
+    pub headunit: HeadunitType
+    pub map_family: MapFamily
+    pub sw_version: str
+    pub free_space_kib: u64
+    pub wifi_hw: WifiHardware
+}
+
+@derive(Copy, Eq, Show)
+pub struct PreflightPolicy {
+    pub min_free_space_kib: u64 = 65536
+}
+
+@derive(Eq)
+pub struct PreflightReport {
+    pub info: TargetInfo
+    pub wireless_ready: bool
+    pub notes: Vec<str>
+}
+
+/// Strictly validate read-only target information before allowing any dry-run or write step.
+pub fn validate_preflight(info: TargetInfo, policy: PreflightPolicy) -> PreflightReport
+    fails { DeployError } {
+    if info.headunit != .HuNbt {
+        fail .UnsupportedHeadunit(info.headunit)
+    }
+    if info.map_family != .Next {
+        fail .UnsupportedMapFamily(info.map_family)
+    }
+    if std.bytes.of_str(info.sw_version).is_empty() {
+        fail .EmptySoftwareVersion
+    }
+    if info.free_space_kib < policy.min_free_space_kib {
+        fail .InsufficientSpace
+    }
+    let notes: Vec<str> = []
+    let wireless_ready = match info.wifi_hw {
+        .InternalPresent => true,
+        .ExternalUsbDetected => {
+            notes.push("External USB Wi-Fi adapter detected; verify driver stability on QNX 6.5")
+            true
+        },
+        .NotDetected => {
+            notes.push("No Wi-Fi hardware detected; USB baseline required for video streaming")
+            false
+        },
+    }
+    PreflightReport {
+        info: info.clone(),
+        wireless_ready: wireless_ready,
+        notes: notes,
+    }
+}

@@ -1,0 +1,336 @@
+namespace deployer
+
+/// Default mode is strictly read-only; writes require an explicit `user_approved: true`.
+@derive(Copy, Eq, Show)
+pub enum DeployMode {
+    ReadOnly,
+    DryRun,
+    Apply { user_approved: bool },
+}
+
+/// Abstract ENET/SSH target operations (mocked in Phase A, bound to authorized transport in Phase B).
+pub service NbtTarget {
+    fn probe_info() -> TargetInfo fails { DeployError }
+    fn read_file(path: str) -> Option<Vec<u8>> fails { DeployError }
+    fn write_file(path: str, data: [u8]) fails { DeployError }
+    fn remove_file(path: str) fails { DeployError }
+}
+
+@derive(Eq)
+pub struct DeployOutcome {
+    pub preflight: PreflightReport
+    pub planned_paths: Vec<str>
+    pub written_paths: Vec<str>
+    pub rolled_back: bool
+}
+
+/// Execute the read-only pre-flight probe and validate target compatibility.
+pub fn run_preflight(policy: PreflightPolicy) -> PreflightReport
+    needs { NbtTarget }
+    fails { DeployError } {
+    let info = NbtTarget.probe_info()?
+    validate_preflight(info, policy)?
+}
+
+/// Capture a SHA-256 verified backup for every target path declared in `manifest`.
+pub fn create_backup(manifest: ReleaseManifest) -> BackupArchive
+    needs { NbtTarget }
+    fails { DeployError } {
+    manifest.validate()?
+    let entries: Vec<BackupEntry> = []
+    let i: u64 = 0
+    while i < manifest.entries.len() {
+        let path = manifest.entries[i].target_path
+        match NbtTarget.read_file(path)? {
+            .Some(data) => {
+                let hash = sha256_bytes(data)
+                entries.push(BackupEntry {
+                    target_path: path.clone(),
+                    existed: true,
+                    original_sha256: .Some(hash),
+                    original_bytes: .Some(data),
+                })
+            },
+            .None => {
+                entries.push(BackupEntry {
+                    target_path: path.clone(),
+                    existed: false,
+                    original_sha256: .None,
+                    original_bytes: .None,
+                })
+            },
+        }
+        i += 1
+    }
+    BackupArchive {
+        created_for_version: manifest.release_version.clone(),
+        entries: entries,
+    }
+}
+
+/// Restore every previously existing file (with SHA-256 readback) and remove newly created paths.
+pub fn rollback(backup: BackupArchive)
+    needs { NbtTarget }
+    fails { DeployError } {
+    let i: u64 = 0
+    while i < backup.entries.len() {
+        let entry = backup.entries[i]
+        if entry.existed {
+            let .Some(expected_hash) = entry.original_sha256 else {
+                fail .RollbackFailed
+            }
+            let .Some(bytes) = entry.original_bytes else {
+                fail .RollbackFailed
+            }
+            let write_res = (try NbtTarget.write_file(entry.target_path, bytes))
+            if write_res.err() is .Some(_) {
+                fail .RollbackFailed
+            }
+            let readback = NbtTarget.read_file(entry.target_path) catch {
+                _err => fail .RollbackFailed,
+            }
+            let .Some(actual_bytes) = readback else {
+                fail .RollbackFailed
+            }
+            if sha256_bytes(actual_bytes) != expected_hash {
+                fail .RollbackFailed
+            }
+        } else {
+            let rm_res = (try NbtTarget.remove_file(entry.target_path))
+            if rm_res.err() is .Some(_) {
+                fail .RollbackFailed
+            }
+        }
+        i += 1
+    }
+}
+
+priv fn collect_planned_paths(manifest: ReleaseManifest) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < manifest.entries.len() {
+        out.push(manifest.entries[i].target_path.clone())
+        i += 1
+    }
+    out
+}
+
+/// Safe deployment state machine enforcing pre-flight, manifest integrity, backup, and approval.
+pub fn execute_deploy(
+    manifest: ReleaseManifest,
+    backup: Option<BackupArchive>,
+    mode: DeployMode,
+    policy: PreflightPolicy,
+) -> DeployOutcome
+    needs { NbtTarget }
+    fails { DeployError } {
+    let preflight = run_preflight(policy)?
+    manifest.validate()?
+    let planned = collect_planned_paths(manifest)
+
+    match mode {
+        .ReadOnly => DeployOutcome {
+            preflight: preflight,
+            planned_paths: planned,
+            written_paths: [],
+            rolled_back: false,
+        },
+        .DryRun => {
+            let .Some(b) = backup else { fail .BackupMissing }
+            b.verify_covers(manifest)?
+            DeployOutcome {
+                preflight: preflight,
+                planned_paths: planned,
+                written_paths: [],
+                rolled_back: false,
+            }
+        },
+        .Apply { user_approved } => {
+            if !user_approved { fail .ApprovalRequired }
+            let .Some(b) = backup else { fail .BackupMissing }
+            b.verify_covers(manifest)?
+            let written: Vec<str> = []
+            let i: u64 = 0
+            while i < manifest.entries.len() {
+                let entry = manifest.entries[i]
+                let write_err = (try NbtTarget.write_file(entry.target_path, entry.payload)).err()
+                if write_err is .Some(err) {
+                    rollback(b)?
+                    fail err
+                }
+                let readback = NbtTarget.read_file(entry.target_path) catch {
+                    err => {
+                        rollback(b)?
+                        fail err
+                    },
+                }
+                let .Some(actual_bytes) = readback else {
+                    rollback(b)?
+                    fail .ChecksumMismatch
+                }
+                if sha256_bytes(actual_bytes) != entry.sha256 {
+                    rollback(b)?
+                    fail .ChecksumMismatch
+                }
+                written.push(entry.target_path.clone())
+                i += 1
+            }
+            DeployOutcome {
+                preflight: preflight,
+                planned_paths: planned,
+                written_paths: written,
+                rolled_back: false,
+            }
+        },
+    }
+}
+
+/// Deterministic in-memory mock NBT target state for Phase A deployer verification.
+pub struct MockTargetState {
+    pub info: TargetInfo
+    pub files: Vec<(str, Vec<u8>)> = []
+    pub write_count: u64 = 0
+    pub remove_count: u64 = 0
+    pub probe_err: Option<DeployError> = .None
+    pub fail_write_path: Option<str> = .None
+    pub corrupt_write_path: Option<str> = .None
+}
+
+pub fn MockTargetState.new(info: TargetInfo) -> MockTargetState {
+    MockTargetState { info: info.clone() }
+}
+
+priv fn find_file_idx(files: [(str, Vec<u8>)], path: str) -> Option<u64> {
+    let i: u64 = 0
+    while i < files.len() {
+        let (p, _d) = files[i]
+        if p == path { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+pub service MockTargetControl {
+    fn set_info(info: TargetInfo)
+    fn set_probe_error(err: Option<DeployError>)
+    fn seed_file(path: str, data: [u8])
+    fn get_file(path: str) -> Option<Vec<u8>>
+    fn fail_write_on(path: Option<str>)
+    fn corrupt_write_on(path: Option<str>)
+    fn write_count() -> u64
+    fn remove_count() -> u64
+}
+
+priv fn default_hu_nbt_info() -> TargetInfo {
+    TargetInfo {
+        headunit: .HuNbt,
+        map_family: .Next,
+        sw_version: "HU_NBT_MOCK_1.0",
+        free_space_kib: 524288,
+        wifi_hw: .InternalPresent,
+    }
+}
+
+/// Pure, deterministic mock implementing `NbtTarget` without any real network or vehicle I/O.
+pub layer MockNbtTarget: NbtTarget, MockTargetControl {
+    let state: std.sync.Mutex<MockTargetState> = std.sync.Mutex.new(MockTargetState.new(default_hu_nbt_info()))
+
+    fn probe_info() -> TargetInfo fails { DeployError } {
+        state.with(|mut s| {
+            if s.probe_err is .Some(err) { fail err }
+            s.info.clone()
+        })
+    }
+
+    fn read_file(path: str) -> Option<Vec<u8>> fails { DeployError } {
+        state.with(|mut s| {
+            if find_file_idx(s.files, path) is .Some(idx) {
+                let (_p, data) = s.files[idx]
+                .Some(data.clone())
+            } else {
+                .None
+            }
+        })
+    }
+
+    fn write_file(path: str, data: [u8]) fails { DeployError } {
+        state.with(|mut s| {
+            s.write_count += 1
+            if s.fail_write_path is .Some(fp) {
+                if fp == path {
+                    s.fail_write_path = .None
+                    fail .WriteFailed
+                }
+            }
+            let stored: Vec<u8> = Vec.with_capacity<u8>(data.len())
+            stored.push_bytes(data)
+            if s.corrupt_write_path is .Some(cp) {
+                if cp == path && !stored.is_empty() {
+                    stored[0] = stored[0] ^ 0xFF
+                    s.corrupt_write_path = .None
+                }
+            }
+            if find_file_idx(s.files, path) is .Some(idx) {
+                s.files[idx] = (path.clone(), stored)
+            } else {
+                s.files.push((path.clone(), stored))
+            }
+        })
+    }
+
+    fn remove_file(path: str) fails { DeployError } {
+        state.with(|mut s| {
+            s.remove_count += 1
+            if find_file_idx(s.files, path) is .Some(idx) {
+                let _removed = s.files.try_remove(idx)
+            }
+        })
+    }
+
+    fn set_info(info: TargetInfo) {
+        state.with(|mut s| { s.info = info.clone() })
+    }
+
+    fn set_probe_error(err: Option<DeployError>) {
+        state.with(|mut s| { s.probe_err = err })
+    }
+
+    fn seed_file(path: str, data: [u8]) {
+        state.with(|mut s| {
+            let copy: Vec<u8> = Vec.with_capacity<u8>(data.len())
+            copy.push_bytes(data)
+            if find_file_idx(s.files, path) is .Some(idx) {
+                s.files[idx] = (path.clone(), copy)
+            } else {
+                s.files.push((path.clone(), copy))
+            }
+        })
+    }
+
+    fn get_file(path: str) -> Option<Vec<u8>> {
+        state.with(|mut s| {
+            if find_file_idx(s.files, path) is .Some(idx) {
+                let (_p, data) = s.files[idx]
+                .Some(data.clone())
+            } else {
+                .None
+            }
+        })
+    }
+
+    fn fail_write_on(path: Option<str>) {
+        state.with(|mut s| { s.fail_write_path = path.clone() })
+    }
+
+    fn corrupt_write_on(path: Option<str>) {
+        state.with(|mut s| { s.corrupt_write_path = path.clone() })
+    }
+
+    fn write_count() -> u64 {
+        state.with(|mut s| s.write_count)
+    }
+
+    fn remove_count() -> u64 {
+        state.with(|mut s| s.remove_count)
+    }
+}

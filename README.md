@@ -4,8 +4,8 @@ Projekt zur nativen Integration von **Xiaomi CarWith** (Priorität 1), **Android
 
 ## Status
 
-- **Phase A** ist bis **M3b** auf dem Linux-Host geprüft: [Transport](packages/transport/README.md) (`ForwardedTcp`, `WifiTcp`, `BleDiscovery`/`WifiAp`, `MemoryLink`/`MockWireless`) und [Xiaomi CarWith](packages/proto_carwith/README.md) (Baidu CarLife aus M3a + ICCOA CarLink Wireless aus M3b) bauen auf [Session/HAL](packages/core/README.md) und [iDrive-Bedienung](packages/idrive_hmi/README.md) auf. Der [NBT-Simulator](packages/nbt_sim/README.md) startet nach der [Installation](docs/BLOOD_TOOLCHAIN.md) mit `blood run nbt_sim.main` (`B` startet die simulierte Projektion, `H` zeigt die Bedienung).
-- Als Nächstes folgen der reale Laptop-Verbindungstest mit dem **Xiaomi 18 Pro Max (China-ROM)** (HyperOS-Build in `docs/ZIELKLAERUNG.md` nachtragen) sowie **M4** (Android Auto / AAP). Die Verbindung zu einem echten Telefon oder Fahrzeug ist noch offen.
+- **Phase A (Fokus Xiaomi CarWith + Deployer)** ist auf dem Linux-Host geprüft: [Session/HAL](packages/core/README.md), [iDrive-Bedienung](packages/idrive_hmi/README.md), [NBT-Simulator](packages/nbt_sim/README.md) (**M2**), [Transport](packages/transport/README.md) & [Xiaomi CarWith](packages/proto_carwith/README.md) (Baidu CarLife **M3a** + ICCOA CarLink Wireless **M3b**) sowie der [Read-Only Pre-Flight & Deployer-Core](packages/deployer/README.md) (**M6**). Der Simulator startet nach der [Installation](docs/BLOOD_TOOLCHAIN.md) mit `blood run nbt_sim.main`.
+- **Bewusst zurückgestellt:** **M4** (Android Auto) und **M5** (Apple CarPlay) werden erst ergänzt, nachdem **Xiaomi CarWith** vollständig läuft und erprobt ist. Als Nächstes folgen der reale Laptop-Verbindungstest mit dem **Xiaomi 18 Pro Max (China-ROM)** sowie **Phase B (M7–M8)**: Fahrzeugnachweise & Portierung nach C/C++ für QNX 6.5 x86.
 - **2-Phasen-Ansatz:**
   1. **Phase A (`packages/`):** Host-First-Entwicklung, Protokoll-Cores, Simulator (`nbt_sim`) und Read-Only-Deployer in **Blood** (`anomalyco/blood`).
   2. **Phase B (`targets/nbt_qnx65_x86/`):** Portierung der verifizierten Module auf **C/C++ für BMW NBT / QNX 6.5 x86**.

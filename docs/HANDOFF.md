@@ -110,3 +110,27 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
 - **Realer Feldtest am Laptop:** Verbindungstest zwischen dem echten **Xiaomi 18 Pro Max (China-ROM)** und `proto_carwith` (HyperOS-Build in `docs/ZIELKLAERUNG.md` nachtragen).
 - **M4:** Android Auto Empfänger (`packages/proto_android_auto`, Priorität 2), danach M5 (CarPlay), M6 (Read-Only ENET Deployer) und Phase B (M7–M9, Portierung nach C/C++ für QNX 6.5 x86).
 - `docs/research/` blieb unverändert. Keine realen Fahrzeug- oder Smartphone-Verbindungen getestet.
+
+## 2027-01-01 – Antigravity (M6 abgeschlossen – Read-Only Pre-Flight & Deployer-Core; M4/M5 zurückgestellt)
+
+**Priorisierungsentscheidung (Nutzervorgabe):**
+- **M4 (Android Auto)** und **M5 (Apple CarPlay)** werden bewusst erst **nach** erfolgreicher Inbetriebnahme von **Xiaomi CarWith** umgesetzt.
+
+**Was wurde gemacht (`packages/deployer`, `caps: []`, `test_caps: []`):**
+- `preflight.blood`: `HeadunitType`, `MapFamily`, `WifiHardware`, `DeployError`, `TargetInfo`, `PreflightPolicy`, `PreflightReport` und `validate_preflight()` (strikte Beschränkung auf `HU_NBT` + `NEXT`, nicht-leere SW-Version, Mindest-Speicherplatz, WLAN-Status-Auswertung).
+- `manifest.blood`: `sha256_bytes()` via `std.crypto.sha256`, `is_safe_target_path()` (keine relativen Pfade, NUL oder `..`), `ReleaseManifest.validate()` und `BackupArchive.verify_covers()`.
+- `deploy.blood`: `DeployMode` (`ReadOnly` als Standard, `DryRun`, `Apply { user_approved }`), `service NbtTarget`, `run_preflight()`, `create_backup()`, `rollback()`, `execute_deploy()` (SHA-256-Readback-Prüfung und automatisches Rollback bei Schreibfehler oder Korruption) sowie `layer MockNbtTarget` / `service MockTargetControl` (One-Shot-Fehler-/Korruptions-Injektion).
+- `deployer_tests.blood`: 6 neue Tests ersetzen den M0-`smoke_tests.blood` (Pre-Flight-Erfolg & Hard-Aborts, Manifest-Integrität, Backup-/Approval-Gates, Dry-Run/Apply/Rollback, automatisches Rollback bei Schreibfehler und Readback-Korruption).
+- `packages/deployer/README.md` und Root-`README.md` aktualisiert.
+
+**Testergebnisse (Blood 0.0.29, `--frozen`):**
+- `blood --frozen check`: `ok: check`
+- `BLOOD_NO_VERDICT_CACHE=1 blood --frozen test`: 48/48 bestanden (0 failed, 0 skipped, 0 refused)
+- `blood --frozen lint`: 0 Befunde
+- `blood --frozen build nbt_sim.main -o build/nbt_sim` + `./build/nbt_sim --replay packages/nbt_sim/examples/oem.json --headless`: `Replay OK (19 Ereignisse)`
+
+**Offene Punkte / Nächste Schritte:**
+- **Realer Laptop-Feldtest** mit dem **Xiaomi 18 Pro Max (China-ROM)** (HyperOS-Buildnummer in `docs/ZIELKLAERUNG.md` nachtragen).
+- **Phase B (M7–M8):** Offene Fahrzeugnachweise klären (`HU_NBT`/`NEXT`-Foto, NBT-WLAN-Hardware, OBD2/ENET-Adaptermodell), QNX-6.5-x86-Cross-Toolchain aufsetzen und `core`, `idrive_hmi` sowie `proto_carwith` nach C/C++ unter `targets/nbt_qnx65_x86/` portieren (inkl. Parity-Tests).
+- **Danach (später):** M4 (Android Auto) und M5 (Apple CarPlay) ergänzen.
+- `docs/research/` blieb unverändert. Keine realen Fahrzeug- oder Smartphone-Verbindungen getestet.

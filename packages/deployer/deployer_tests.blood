@@ -1,0 +1,222 @@
+namespace deployer
+
+priv fn make_entry(path: str, bytes: [u8]) -> ArtifactEntry {
+    let payload: Vec<u8> = Vec.with_capacity<u8>(bytes.len())
+    payload.push_bytes(bytes)
+    let digest = sha256_bytes(payload)
+    ArtifactEntry {
+        target_path: path.clone(),
+        sha256: digest,
+        payload: payload,
+    }
+}
+
+priv fn sample_manifest() -> ReleaseManifest {
+    ReleaseManifest {
+        release_version: "0.1.0-carwith",
+        target_headunit: .HuNbt,
+        entries: [
+            make_entry("/opt/alpina/carwith_daemon", [10, 20, 30, 40]),
+            make_entry("/opt/alpina/carwith.conf", [50, 60, 70]),
+        ],
+    }
+}
+
+priv fn hu_nbt_info(wifi_hw: WifiHardware, free_kib: u64) -> TargetInfo {
+    TargetInfo {
+        headunit: .HuNbt,
+        map_family: .Next,
+        sw_version: "HU_NBT_2013_MOCK",
+        free_space_kib: free_kib,
+        wifi_hw: wifi_hw,
+    }
+}
+
+test "preflight accepts HU_NBT with NEXT and reports wireless readiness" {
+    let policy = PreflightPolicy {}
+    provide { MockNbtTarget } {
+        MockTargetControl.set_info(hu_nbt_info(.InternalPresent, 262144))
+        let r1 = run_preflight(policy)?
+        assert r1.wireless_ready
+        assert r1.notes.is_empty()
+
+        MockTargetControl.set_info(hu_nbt_info(.NotDetected, 262144))
+        let r2 = run_preflight(policy)?
+        assert !r2.wireless_ready
+        assert r2.notes.len() == 1
+
+        MockTargetControl.set_info(hu_nbt_info(.ExternalUsbDetected, 262144))
+        let r3 = run_preflight(policy)?
+        assert r3.wireless_ready
+        assert r3.notes.len() == 1
+        assert MockTargetControl.write_count() == 0
+    }
+}
+
+test "preflight hard-aborts on unsupported headunit, map family, low space, or unreachable target" {
+    let policy = PreflightPolicy { min_free_space_kib: 65536 }
+    let manifest = sample_manifest()
+    provide { MockNbtTarget } {
+        MockTargetControl.set_info(TargetInfo {
+            headunit: .NbtEvo, map_family: .Evo, sw_version: "1.0", free_space_kib: 524288, wifi_hw: .InternalPresent,
+        })
+        assert (try execute_deploy(manifest, .None, .ReadOnly, policy)).err() == .Some(.UnsupportedHeadunit(.NbtEvo))
+
+        MockTargetControl.set_info(TargetInfo {
+            headunit: .Cic, map_family: .Premium, sw_version: "1.0", free_space_kib: 524288, wifi_hw: .NotDetected,
+        })
+        assert (try execute_deploy(manifest, .None, .ReadOnly, policy)).err() == .Some(.UnsupportedHeadunit(.Cic))
+
+        MockTargetControl.set_info(TargetInfo {
+            headunit: .EntryNav, map_family: .Route, sw_version: "1.0", free_space_kib: 524288, wifi_hw: .NotDetected,
+        })
+        assert (try execute_deploy(manifest, .None, .ReadOnly, policy)).err() == .Some(.UnsupportedHeadunit(.EntryNav))
+
+        MockTargetControl.set_info(TargetInfo {
+            headunit: .HuNbt, map_family: .Evo, sw_version: "1.0", free_space_kib: 524288, wifi_hw: .InternalPresent,
+        })
+        assert (try run_preflight(policy)).err() == .Some(.UnsupportedMapFamily(.Evo))
+
+        MockTargetControl.set_info(hu_nbt_info(.InternalPresent, 1024))
+        assert (try run_preflight(policy)).err() == .Some(.InsufficientSpace)
+
+        MockTargetControl.set_info(TargetInfo {
+            headunit: .HuNbt, map_family: .Next, sw_version: "", free_space_kib: 524288, wifi_hw: .InternalPresent,
+        })
+        assert (try run_preflight(policy)).err() == .Some(.EmptySoftwareVersion)
+
+        MockTargetControl.set_probe_error(.Some(.TargetUnreachable))
+        assert (try run_preflight(policy)).err() == .Some(.TargetUnreachable)
+        assert MockTargetControl.write_count() == 0
+    }
+}
+
+test "manifest validation rejects checksum tampering, empty, duplicate, and unsafe paths" {
+    let ok = sample_manifest()
+    ok.validate()?
+
+    let tampered = sample_manifest()
+    tampered.entries[0].payload[0] = 0xFF
+    assert (try tampered.validate()).err() == .Some(.ChecksumMismatch)
+
+    let empty = ReleaseManifest { release_version: "0.1.0", target_headunit: .HuNbt, entries: [] }
+    assert (try empty.validate()).err() == .Some(.EmptyManifest)
+
+    let dup = ReleaseManifest {
+        release_version: "0.1.0",
+        target_headunit: .HuNbt,
+        entries: [
+            make_entry("/opt/alpina/same", [1, 2]),
+            make_entry("/opt/alpina/same", [3, 4]),
+        ],
+    }
+    assert (try dup.validate()).err() == .Some(.DuplicateManifestPath)
+
+    let trav = ReleaseManifest {
+        release_version: "0.1.0",
+        target_headunit: .HuNbt,
+        entries: [make_entry("/opt/../etc/shadow", [1])],
+    }
+    assert (try trav.validate()).err() == .Some(.InvalidPath)
+
+    let rel = ReleaseManifest {
+        release_version: "0.1.0",
+        target_headunit: .HuNbt,
+        entries: [make_entry("opt/alpina/file", [1])],
+    }
+    assert (try rel.validate()).err() == .Some(.InvalidPath)
+
+    let wrong_hu = ReleaseManifest {
+        release_version: "0.1.0",
+        target_headunit: .NbtEvo,
+        entries: [make_entry("/opt/alpina/file", [1])],
+    }
+    assert (try wrong_hu.validate()).err() == .Some(.UnsupportedHeadunit(.NbtEvo))
+}
+
+test "missing backup, incomplete backup, and unapproved apply never write" {
+    let policy = PreflightPolicy {}
+    let manifest = sample_manifest()
+    provide { MockNbtTarget } {
+        MockTargetControl.set_info(hu_nbt_info(.InternalPresent, 262144))
+        MockTargetControl.seed_file("/opt/alpina/carwith.conf", [9, 8, 7])
+
+        // Read-only succeeds with zero writes.
+        let ro = execute_deploy(manifest, .None, .ReadOnly, policy)?
+        assert ro.planned_paths.len() == 2
+        assert ro.written_paths.is_empty()
+        assert MockTargetControl.write_count() == 0
+
+        // Dry-run requires a valid backup covering every entry.
+        assert (try execute_deploy(manifest, .None, .DryRun, policy)).err() == .Some(.BackupMissing)
+
+        let partial = BackupArchive {
+            created_for_version: "0.1.0-carwith",
+            entries: [
+                BackupEntry {
+                    target_path: "/opt/alpina/carwith_daemon",
+                    existed: false,
+                    original_sha256: .None,
+                    original_bytes: .None,
+                },
+            ],
+        }
+        assert (try execute_deploy(manifest, .Some(partial), .DryRun, policy)).err() == .Some(.BackupIncomplete)
+
+        // Apply without explicit user approval hard-aborts before writing.
+        let backup = create_backup(manifest)?
+        assert (try execute_deploy(manifest, .Some(backup), .Apply { user_approved: false }, policy)).err() == .Some(.ApprovalRequired)
+        assert (try execute_deploy(manifest, .None, .Apply { user_approved: true }, policy)).err() == .Some(.BackupMissing)
+        assert MockTargetControl.write_count() == 0
+    }
+}
+
+test "dry-run writes nothing, approved apply verifies readback, and rollback restores exact state" {
+    let policy = PreflightPolicy {}
+    let manifest = sample_manifest()
+    provide { MockNbtTarget } {
+        MockTargetControl.set_info(hu_nbt_info(.InternalPresent, 262144))
+        // daemon did not exist yet; conf existed with original OEM bytes.
+        MockTargetControl.seed_file("/opt/alpina/carwith.conf", [9, 8, 7, 6])
+        let backup = create_backup(manifest)?
+
+        let dry = execute_deploy(manifest, .Some(backup.clone()), .DryRun, policy)?
+        assert dry.planned_paths.len() == 2
+        assert dry.written_paths.is_empty()
+        assert MockTargetControl.write_count() == 0
+
+        let applied = execute_deploy(manifest, .Some(backup.clone()), .Apply { user_approved: true }, policy)?
+        assert applied.written_paths.len() == 2
+        assert !applied.rolled_back
+        assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .Some([10, 20, 30, 40])
+        assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([50, 60, 70])
+
+        rollback(backup)?
+        assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .None
+        assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([9, 8, 7, 6])
+        assert MockTargetControl.remove_count() == 1
+    }
+}
+
+test "mid-deploy write error and readback corruption trigger automatic rollback" {
+    let policy = PreflightPolicy {}
+    let manifest = sample_manifest()
+    provide { MockNbtTarget } {
+        MockTargetControl.set_info(hu_nbt_info(.InternalPresent, 262144))
+        MockTargetControl.seed_file("/opt/alpina/carwith.conf", [99, 98, 97])
+        let backup = create_backup(manifest)?
+
+        // Case 1: write fails on the second file -> first (new) file must be removed and conf restored.
+        MockTargetControl.fail_write_on(.Some("/opt/alpina/carwith.conf"))
+        assert (try execute_deploy(manifest, .Some(backup.clone()), .Apply { user_approved: true }, policy)).err() == .Some(.WriteFailed)
+        assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .None
+        assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([99, 98, 97])
+
+        // Case 2: silent corruption during write -> readback SHA-256 catches it and rolls back.
+        MockTargetControl.fail_write_on(.None)
+        MockTargetControl.corrupt_write_on(.Some("/opt/alpina/carwith.conf"))
+        assert (try execute_deploy(manifest, .Some(backup), .Apply { user_approved: true }, policy)).err() == .Some(.ChecksumMismatch)
+        assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .None
+        assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([99, 98, 97])
+    }
+}

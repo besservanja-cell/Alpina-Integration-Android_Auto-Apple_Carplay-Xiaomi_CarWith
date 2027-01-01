@@ -1,0 +1,122 @@
+namespace deployer
+
+/// Compute the SHA-256 digest of a byte slice using `std.crypto.sha256`.
+pub fn sha256_bytes(data: [u8]) -> [u8; 32] {
+    std.crypto.sha256(data)
+}
+
+/// Reject relative paths, NUL bytes, and parent-directory traversal (`..`).
+pub fn is_safe_target_path(path: str) -> bool {
+    let b = std.bytes.of_str(path)
+    if b.len() < 2 || b[0] != 47 { return false }
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == 0 { return false }
+        if i + 1 < b.len() && b[i] == 46 && b[i + 1] == 46 {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+@derive(Eq)
+pub struct ArtifactEntry {
+    pub target_path: str
+    pub sha256: [u8; 32]
+    pub payload: Vec<u8>
+}
+
+@derive(Eq)
+pub struct ReleaseManifest {
+    pub release_version: str
+    pub target_headunit: HeadunitType
+    pub entries: Vec<ArtifactEntry>
+}
+
+@derive(Eq)
+pub struct BackupEntry {
+    pub target_path: str
+    pub existed: bool
+    pub original_sha256: Option<[u8; 32]>
+    pub original_bytes: Option<Vec<u8>>
+}
+
+@derive(Eq)
+pub struct BackupArchive {
+    pub created_for_version: str
+    pub entries: Vec<BackupEntry>
+}
+
+/// Verify manifest headunit compatibility, safe unique paths, and SHA-256 payload integrity.
+pub fn ReleaseManifest.validate(m: ReleaseManifest) fails { DeployError } {
+    if m.target_headunit != .HuNbt {
+        fail .UnsupportedHeadunit(m.target_headunit)
+    }
+    if std.bytes.of_str(m.release_version).is_empty() {
+        fail .EmptySoftwareVersion
+    }
+    if m.entries.is_empty() {
+        fail .EmptyManifest
+    }
+    let i: u64 = 0
+    while i < m.entries.len() {
+        let entry = m.entries[i]
+        if !is_safe_target_path(entry.target_path) {
+            fail .InvalidPath
+        }
+        let j: u64 = i + 1
+        while j < m.entries.len() {
+            if m.entries[j].target_path == entry.target_path {
+                fail .DuplicateManifestPath
+            }
+            j += 1
+        }
+        let actual = sha256_bytes(entry.payload)
+        if actual != entry.sha256 {
+            fail .ChecksumMismatch
+        }
+        i += 1
+    }
+}
+
+priv fn find_backup_entry(entries: [BackupEntry], path: str) -> Option<BackupEntry> {
+    let i: u64 = 0
+    while i < entries.len() {
+        if entries[i].target_path == path {
+            return .Some(entries[i].clone())
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Ensure a backup archive matches the release version and faithfully covers every target path.
+pub fn BackupArchive.verify_covers(b: BackupArchive, m: ReleaseManifest) fails { DeployError } {
+    if b.created_for_version != m.release_version {
+        fail .BackupIncomplete
+    }
+    let i: u64 = 0
+    while i < m.entries.len() {
+        let target = m.entries[i].target_path
+        let .Some(be) = find_backup_entry(b.entries, target) else {
+            fail .BackupIncomplete
+        }
+        if be.existed {
+            let .Some(expected_hash) = be.original_sha256 else {
+                fail .BackupIncomplete
+            }
+            let .Some(bytes) = be.original_bytes else {
+                fail .BackupIncomplete
+            }
+            if sha256_bytes(bytes) != expected_hash {
+                fail .ChecksumMismatch
+            }
+        } else {
+            if be.original_sha256 is .Some(_) || be.original_bytes is .Some(_) {
+                fail .BackupIncomplete
+            }
+        }
+        i += 1
+    }
+}
