@@ -1,4 +1,6 @@
 #include "alpina/carwith.hpp"
+#include "alpina/carlife_pb.hpp"
+#include "json.hpp"
 
 namespace alpina {
 namespace carwith {
@@ -34,16 +36,19 @@ uint16_t read_u16_le(const uint8_t* data, size_t at) {
                                  (static_cast<uint16_t>(data[at + 1]) << 8));
 }
 
-WireError::Value append_bounded(std::vector<uint8_t>& buf, const uint8_t* data, size_t len, size_t max_bytes) {
-    if (len > max_bytes || buf.size() > max_bytes - len) {
-        return WireError::FrameTooLarge;
+WireError::Value append_bounded(std::vector<uint8_t>& buf, size_t& offset,
+                                const uint8_t* data, size_t len, size_t max_frame) {
+    // The last read may complete a maximum frame and begin the next one.
+    const size_t limit = max_frame + 65536;
+    if (len > limit || buf.size() - offset > limit - len) return WireError::FrameTooLarge;
+    if (!len) return WireError::None;
+    if (!data) return WireError::InvalidHeader;
+    if (offset && (offset >= buf.size() - offset || buf.size() > limit - len)) {
+        buf.erase(buf.begin(), buf.begin() + static_cast<ptrdiff_t>(offset));
+        offset = 0;
     }
     buf.insert(buf.end(), data, data + len);
     return WireError::None;
-}
-
-void drain_front(std::vector<uint8_t>& buf, size_t count) {
-    buf.erase(buf.begin(), buf.begin() + static_cast<ptrdiff_t>(count));
 }
 
 uint32_t hard_key_code(hmi::Key::Value key) {
@@ -76,8 +81,8 @@ Cursor::Cursor(uint16_t step_px)
 void Cursor::move_by(int32_t dx, int32_t dy) {
     int32_t max_x = static_cast<int32_t>(NBT_WIDTH - 1);
     int32_t max_y = static_cast<int32_t>(NBT_HEIGHT - 1);
-    int32_t nx = static_cast<int32_t>(x) + dx;
-    int32_t ny = static_cast<int32_t>(y) + dy;
+    int64_t nx = static_cast<int64_t>(x) + dx;
+    int64_t ny = static_cast<int64_t>(y) + dy;
     if (nx < 0) nx = 0;
     if (nx > max_x) nx = max_x;
     if (ny < 0) ny = 0;
@@ -129,6 +134,8 @@ CarLifeInput map_key(hmi::Key::Value key, InputMode::Value mode, Cursor& cursor)
 }
 
 WireError::Value decode_pcm_i16(const uint8_t* data, size_t len, std::vector<int16_t>& out_samples) {
+    if (len > MAX_MEDIA_PAYLOAD) return WireError::FrameTooLarge;
+    if (!data && len) return WireError::InvalidHeader;
     if ((len % 2) != 0) {
         return WireError::TruncatedFrame;
     }
@@ -137,7 +144,8 @@ WireError::Value decode_pcm_i16(const uint8_t* data, size_t len, std::vector<int
     out_samples.reserve(count);
     for (size_t i = 0; i < count; ++i) {
         uint16_t raw = read_u16_le(data, i * 2);
-        out_samples.push_back(static_cast<int16_t>(raw));
+        const int32_t signed_sample = raw >= 32768 ? static_cast<int32_t>(raw) - 65536 : raw;
+        out_samples.push_back(static_cast<int16_t>(signed_sample));
     }
     return WireError::None;
 }
@@ -151,6 +159,24 @@ bool is_media_channel(CarLifeChannel::Value ch) {
 
 bool carlife_msg_from_code(uint32_t code, CarLifeMsgType::Value& out_type) {
     switch (code) {
+        case 0x00018027: out_type = CarLifeMsgType::HuStatistics; return true;
+        case 0x0001001B: out_type = CarLifeMsgType::MdForeground; return true;
+        case 0x0001001C: out_type = CarLifeMsgType::MdBackground; return true;
+        case 0x00010021: out_type = CarLifeMsgType::ReturnToCar; return true;
+        case 0x00010049: out_type = CarLifeMsgType::AuthResponse; return true;
+        case 0x0001004B: out_type = CarLifeMsgType::AuthResult; return true;
+        case 0x0001006A: out_type = CarLifeMsgType::KeyRequest; return true;
+        case 0x0001006C: out_type = CarLifeMsgType::EncryptionSetup; return true;
+        case 0x0001006E: out_type = CarLifeMsgType::EncryptionReady; return true;
+        case 0x00030002: out_type = CarLifeMsgType::MediaStop; return true;
+        case 0x00030003: out_type = CarLifeMsgType::MediaPause; return true;
+        case 0x00030004: out_type = CarLifeMsgType::MediaResume; return true;
+        case 0x00040002: out_type = CarLifeMsgType::TtsStop; return true;
+        case 0x00050002: out_type = CarLifeMsgType::VoiceInit; return true;
+        case 0x00050004: out_type = CarLifeMsgType::VoiceStop; return true;
+        case 0x00050006: out_type = CarLifeMsgType::VoiceInterrupt; return true;
+        case 0x00058001: out_type = CarLifeMsgType::MicUplink; return true;
+        case 0x00068004: out_type = CarLifeMsgType::TouchMove; return true;
         case 0x00018001: out_type = CarLifeMsgType::ProtocolVersion; return true;
         case 0x00010002: out_type = CarLifeMsgType::ProtocolVersionMatch; return true;
         case 0x00018003: out_type = CarLifeMsgType::HuInfo; return true;
@@ -169,8 +195,8 @@ bool carlife_msg_from_code(uint32_t code, CarLifeMsgType::Value& out_type) {
         case 0x00030006: out_type = CarLifeMsgType::MediaNormalData; return true;
         case 0x00040001: out_type = CarLifeMsgType::TtsInit; return true;
         case 0x00040003: out_type = CarLifeMsgType::TtsNormalData; return true;
-        case 0x00050003: out_type = CarLifeMsgType::MicRecordData; return true;
-        case 0x00068002: out_type = CarLifeMsgType::TouchSingleClick; return true;
+        case 0x00050003: out_type = CarLifeMsgType::VoiceData; return true;
+        case 0x00068002: out_type = CarLifeMsgType::TouchDown; return true;
         case 0x00068003: out_type = CarLifeMsgType::TouchUp; return true;
         case 0x00068008: out_type = CarLifeMsgType::CarHardKey; return true;
         default: return false;
@@ -178,93 +204,82 @@ bool carlife_msg_from_code(uint32_t code, CarLifeMsgType::Value& out_type) {
 }
 
 WireError::Value encode_ctrl(CarLifeMsgType::Value msg_type, const std::vector<uint8_t>& payload, std::vector<uint8_t>& out) {
+    const unsigned lane = static_cast<unsigned>(msg_type) >> 16;
+    if (lane != 1 && lane != 6) return WireError::WrongRoute;
     if (payload.size() > MAX_CTRL_PAYLOAD) {
         return WireError::FrameTooLarge;
     }
-    out.clear();
-    out.reserve(CTRL_HEADER_LEN + payload.size());
-    push_u16_be(out, static_cast<uint16_t>(payload.size()));
-    push_u16_be(out, 0);
-    push_u32_be(out, static_cast<uint32_t>(msg_type));
-    out.insert(out.end(), payload.begin(), payload.end());
+    std::vector<uint8_t> frame;
+    frame.reserve(CTRL_HEADER_LEN + payload.size());
+    push_u16_be(frame, static_cast<uint16_t>(payload.size()));
+    push_u16_be(frame, 0);
+    push_u32_be(frame, static_cast<uint32_t>(msg_type));
+    frame.insert(frame.end(), payload.begin(), payload.end());
+    out.swap(frame);
     return WireError::None;
 }
 
 WireError::Value encode_media(CarLifeMsgType::Value msg_type, uint32_t timestamp_ms, const std::vector<uint8_t>& payload, std::vector<uint8_t>& out) {
+    const unsigned lane = static_cast<unsigned>(msg_type) >> 16;
+    if (lane < 2 || lane > 5) return WireError::WrongRoute;
     if (payload.size() > MAX_MEDIA_PAYLOAD) {
         return WireError::FrameTooLarge;
     }
-    out.clear();
-    out.reserve(MEDIA_HEADER_LEN + payload.size());
-    push_u32_be(out, static_cast<uint32_t>(payload.size()));
-    push_u32_be(out, timestamp_ms);
-    push_u32_be(out, static_cast<uint32_t>(msg_type));
-    out.insert(out.end(), payload.begin(), payload.end());
+    std::vector<uint8_t> frame;
+    frame.reserve(MEDIA_HEADER_LEN + payload.size());
+    push_u32_be(frame, static_cast<uint32_t>(payload.size()));
+    push_u32_be(frame, timestamp_ms);
+    push_u32_be(frame, static_cast<uint32_t>(msg_type));
+    frame.insert(frame.end(), payload.begin(), payload.end());
+    out.swap(frame);
     return WireError::None;
 }
 
-ChannelDecoder::ChannelDecoder(CarLifeChannel::Value channel) : channel_(channel) {}
+WireError::Value encode_input(const CarLifeInput& input, std::vector<uint8_t>& out) {
+    out.clear();
+    if (input.kind == CarLifeInputKind::CursorMoved) return WireError::None;
+    std::vector<uint8_t> body;
+    if (input.kind == CarLifeInputKind::HardKey) {
+        carlife_pb::pb_encode_hard_key(input.key_code, body);
+        return encode_ctrl(CarLifeMsgType::CarHardKey, body, out);
+    }
+    if (input.point.x >= NBT_WIDTH || input.point.y >= NBT_HEIGHT) return WireError::InvalidHeader;
+    carlife_pb::pb_encode_touch_point(input.point, body);
+    std::vector<uint8_t> up;
+    WireError::Value err = encode_ctrl(CarLifeMsgType::TouchUp, body, up);
+    if (err != WireError::None) return err;
+    err = encode_ctrl(CarLifeMsgType::TouchDown, body, out);
+    if (err == WireError::None) out.insert(out.end(), up.begin(), up.end());
+    return err;
+}
+
+ChannelDecoder::ChannelDecoder(CarLifeChannel::Value channel) : channel_(channel), offset_(0) {}
 
 WireError::Value ChannelDecoder::push(const uint8_t* data, size_t len) {
-    size_t limit = is_media_channel(channel_)
-                       ? (MEDIA_HEADER_LEN + MAX_MEDIA_PAYLOAD)
-                       : (CTRL_HEADER_LEN + MAX_CTRL_PAYLOAD);
-    return append_bounded(buf_, data, len, limit);
+    const size_t limit = is_media_channel(channel_) ? MEDIA_HEADER_LEN + MAX_MEDIA_PAYLOAD :
+                                                     CTRL_HEADER_LEN + MAX_CTRL_PAYLOAD;
+    return append_bounded(buf_, offset_, data, len, limit);
 }
 
 WireError::Value ChannelDecoder::next_frame(bool& has_frame, WireFrame& out_frame) {
     has_frame = false;
-    if (is_media_channel(channel_)) {
-        if (buf_.size() < MEDIA_HEADER_LEN) {
-            return WireError::None;
-        }
-        size_t payload_len = static_cast<size_t>(read_u32_be(buf_, 0));
-        if (payload_len > MAX_MEDIA_PAYLOAD) {
-            return WireError::FrameTooLarge;
-        }
-        uint32_t ts_ms = read_u32_be(buf_, 4);
-        uint32_t raw_type = read_u32_be(buf_, 8);
-        CarLifeMsgType::Value msg_type = CarLifeMsgType::VideoData;
-        if (!carlife_msg_from_code(raw_type, msg_type)) {
-            return WireError::InvalidHeader;
-        }
-        size_t total = MEDIA_HEADER_LEN + payload_len;
-        if (buf_.size() < total) {
-            return WireError::None;
-        }
-        out_frame.channel = channel_;
-        out_frame.msg_type = msg_type;
-        out_frame.timestamp_ms = ts_ms;
-        out_frame.payload.assign(buf_.begin() + static_cast<ptrdiff_t>(MEDIA_HEADER_LEN),
-                                 buf_.begin() + static_cast<ptrdiff_t>(total));
-        drain_front(buf_, total);
-        has_frame = true;
-        return WireError::None;
-    }
-
-    if (buf_.size() < CTRL_HEADER_LEN) {
-        return WireError::None;
-    }
-    size_t payload_len = static_cast<size_t>(read_u16_be(buf_, 0));
-    uint16_t reserved = read_u16_be(buf_, 2);
-    if (reserved != 0 || payload_len > MAX_CTRL_PAYLOAD) {
-        return WireError::InvalidHeader;
-    }
-    uint32_t raw_type = read_u32_be(buf_, 4);
-    CarLifeMsgType::Value msg_type = CarLifeMsgType::ProtocolVersion;
-    if (!carlife_msg_from_code(raw_type, msg_type)) {
-        return WireError::InvalidHeader;
-    }
-    size_t total = CTRL_HEADER_LEN + payload_len;
-    if (buf_.size() < total) {
-        return WireError::None;
-    }
+    const bool media = is_media_channel(channel_);
+    const size_t header = media ? MEDIA_HEADER_LEN : CTRL_HEADER_LEN;
+    if (buffered_len() < header) return WireError::None;
+    if (!media && read_u16_be(buf_, offset_ + 2) != 0) return WireError::InvalidHeader;
+    const size_t length = media ? read_u32_be(buf_, offset_) : read_u16_be(buf_, offset_);
+    if (media && length > MAX_MEDIA_PAYLOAD) return WireError::FrameTooLarge;
+    const uint32_t type = read_u32_be(buf_, offset_ + header - 4);
+    CarLifeMsgType::Value msg;
+    if (!carlife_msg_from_code(type, msg)) return WireError::InvalidHeader;
+    if ((type >> 16) != static_cast<uint32_t>(channel_)) return WireError::WrongRoute;
+    if (length > buffered_len() - header) return WireError::None;
     out_frame.channel = channel_;
-    out_frame.msg_type = msg_type;
-    out_frame.timestamp_ms = 0;
-    out_frame.payload.assign(buf_.begin() + static_cast<ptrdiff_t>(CTRL_HEADER_LEN),
-                             buf_.begin() + static_cast<ptrdiff_t>(total));
-    drain_front(buf_, total);
+    out_frame.msg_type = msg;
+    out_frame.timestamp_ms = media ? read_u32_be(buf_, offset_ + 4) : 0;
+    out_frame.payload.assign(buf_.begin() + static_cast<ptrdiff_t>(offset_ + header),
+                             buf_.begin() + static_cast<ptrdiff_t>(offset_ + header + length));
+    offset_ += header + length;
     has_frame = true;
     return WireError::None;
 }
@@ -282,6 +297,15 @@ WireError::Value WifiHandover::validate() const {
     }
     if (passphrase.size() < 8 || passphrase.size() > 63) {
         return WireError::InvalidHandover;
+    }
+    if (!json::valid_utf8(ssid) || media_ports.size() >= 8) return WireError::InvalidHandover;
+    for (size_t i = 0; i < ssid.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(ssid[i]);
+        if (c < 32 || c == 127) return WireError::InvalidHandover;
+    }
+    for (size_t i = 0; i < passphrase.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(passphrase[i]);
+        if (c < 32 || c > 126) return WireError::InvalidHandover;
     }
     if (!ip.is_valid_unicast()) {
         return WireError::InvalidHandover;
@@ -335,22 +359,25 @@ WireError::Value encode_iccoa_frame(IccoaMsgType::Value msg_type, uint8_t flags,
     if (payload.size() > limit) {
         return WireError::FrameTooLarge;
     }
-    out.clear();
-    out.reserve(ICCOA_HEADER_LEN + payload.size());
-    push_u16_be(out, ICCOA_MAGIC);
-    out.push_back(ICCOA_VERSION);
-    out.push_back(flags);
-    push_u16_be(out, static_cast<uint16_t>(msg_type));
-    push_u16_be(out, 0);
-    push_u32_be(out, static_cast<uint32_t>(payload.size()));
-    out.insert(out.end(), payload.begin(), payload.end());
+    std::vector<uint8_t> frame;
+    frame.reserve(ICCOA_HEADER_LEN + payload.size());
+    push_u16_be(frame, ICCOA_MAGIC);
+    frame.push_back(ICCOA_VERSION);
+    frame.push_back(flags);
+    push_u16_be(frame, static_cast<uint16_t>(msg_type));
+    push_u16_be(frame, 0);
+    push_u32_be(frame, static_cast<uint32_t>(payload.size()));
+    frame.insert(frame.end(), payload.begin(), payload.end());
+    out.swap(frame);
     return WireError::None;
 }
 
 WireError::Value encode_iccoa_input(const CarLifeInput& input, bool& has_frame, std::vector<uint8_t>& out) {
     has_frame = false;
+    out.clear();
     std::vector<uint8_t> payload;
     if (input.kind == CarLifeInputKind::TouchClick) {
+        if (input.point.x >= NBT_WIDTH || input.point.y >= NBT_HEIGHT) return WireError::InvalidHeader;
         push_u16_be(payload, input.point.x);
         push_u16_be(payload, input.point.y);
         has_frame = true;
@@ -365,23 +392,23 @@ WireError::Value encode_iccoa_input(const CarLifeInput& input, bool& has_frame, 
 }
 
 WireError::Value IccoaDecoder::push(const uint8_t* data, size_t len) {
-    return append_bounded(buf_, data, len, ICCOA_HEADER_LEN + ICCOA_MAX_MEDIA_PAYLOAD);
+    return append_bounded(buf_, offset_, data, len, ICCOA_HEADER_LEN + ICCOA_MAX_MEDIA_PAYLOAD);
 }
 
 WireError::Value IccoaDecoder::next_frame(bool& has_frame, IccoaFrame& out_frame) {
     has_frame = false;
-    if (buf_.size() < ICCOA_HEADER_LEN) {
+    if (buffered_len() < ICCOA_HEADER_LEN) {
         return WireError::None;
     }
-    if (read_u16_be(buf_, 0) != ICCOA_MAGIC) {
+    if (read_u16_be(buf_, offset_) != ICCOA_MAGIC) {
         return WireError::InvalidHeader;
     }
-    if (buf_[2] != ICCOA_VERSION) {
+    if (buf_[offset_ + 2] != ICCOA_VERSION) {
         return WireError::InvalidHeader;
     }
-    uint8_t flags = buf_[3];
-    uint16_t raw_type = read_u16_be(buf_, 4);
-    uint16_t reserved = read_u16_be(buf_, 6);
+    uint8_t flags = buf_[offset_ + 3];
+    uint16_t raw_type = read_u16_be(buf_, offset_ + 4);
+    uint16_t reserved = read_u16_be(buf_, offset_ + 6);
     if (reserved != 0) {
         return WireError::InvalidHeader;
     }
@@ -389,20 +416,20 @@ WireError::Value IccoaDecoder::next_frame(bool& has_frame, IccoaFrame& out_frame
     if (!iccoa_msg_from_code(raw_type, msg_type)) {
         return WireError::InvalidHeader;
     }
-    size_t payload_len = static_cast<size_t>(read_u32_be(buf_, 8));
+    size_t payload_len = static_cast<size_t>(read_u32_be(buf_, offset_ + 8));
     size_t limit = is_iccoa_media(msg_type) ? ICCOA_MAX_MEDIA_PAYLOAD : ICCOA_MAX_CTRL_PAYLOAD;
     if (payload_len > limit) {
         return WireError::FrameTooLarge;
     }
     size_t total = ICCOA_HEADER_LEN + payload_len;
-    if (buf_.size() < total) {
+    if (buffered_len() < total) {
         return WireError::None;
     }
     out_frame.msg_type = msg_type;
     out_frame.flags = flags;
-    out_frame.payload.assign(buf_.begin() + static_cast<ptrdiff_t>(ICCOA_HEADER_LEN),
-                             buf_.begin() + static_cast<ptrdiff_t>(total));
-    drain_front(buf_, total);
+    out_frame.payload.assign(buf_.begin() + static_cast<ptrdiff_t>(offset_ + ICCOA_HEADER_LEN),
+                             buf_.begin() + static_cast<ptrdiff_t>(offset_ + total));
+    offset_ += total;
     has_frame = true;
     return WireError::None;
 }

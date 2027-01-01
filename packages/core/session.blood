@@ -55,7 +55,8 @@ pub fn Session.next(s: Session, event: SessionEvent) -> Session {
                         next.phase = .Discovering
                         next.requested = true
                     },
-                    .Discovering | .Handshaking => next.requested = true,
+                    // A delayed or duplicate launch cannot undo an OEM cancellation.
+                    .Discovering | .Handshaking => {},
                     .Backgrounded => next.phase = .Streaming,
                     .Streaming | .Disconnected => {},
                 }

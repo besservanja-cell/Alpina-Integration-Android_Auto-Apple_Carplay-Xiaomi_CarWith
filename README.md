@@ -2,14 +2,22 @@
 
 Projekt zur nativen Integration von **Xiaomi CarWith** (Priorität 1), **Android Auto** und **Apple CarPlay** auf dem originalen **BMW NBT / iDrive 4** (QNX 6.5 auf 32-bit x86) in einem **Alpina B3 (Baujahr 2013)** – unter Verwendung von Originaldisplay (1280×480) und iDrive-Controller, ohne zusätzliche MMI-Box.
 
-## Status
+## Stand und Einstieg
 
-- **Phase A (Blood)** ist für den Fokus **Xiaomi CarWith + Deployer** auf dem Linux-Host geprüft (`53/53` Tests, `0` Lint-Befunde): [Session/HAL](packages/core/README.md), [iDrive-Bedienung](packages/idrive_hmi/README.md) (inkl. 3× `MEDIA` & Favoritentasten `1–8`), [NBT-Simulator](packages/nbt_sim/README.md) (**M2**), [Transport](packages/transport/README.md) & [Xiaomi CarWith](packages/proto_carwith/README.md) (**M3a/M3b** inkl. CarLife-4.0-Protobuf-Codec) sowie [Read-Only Pre-Flight & Deployer-Core](packages/deployer/README.md) (**M6**).
-- **Phase B (C++98-Kern, M8-Vorbereitung)** ist unter [`targets/nbt_qnx65_x86/`](targets/nbt_qnx65_x86/README.md) für QNX SDP 6.5.0 (GCC 4.4.2) portiert und mit Parity-Tests (`9/9`, inkl. Protobuf-Codec, JSON-Config-Loader mit Sicherheitsinvarianten, POSIX-TCP-Loopback-Probe und `19/19` `oem.json`-Ereignissen identisch mit Blood) sowie `SHA256SUMS`-Bundling geprüft. **M4** (Android Auto) und **M5** (Apple CarPlay) sind bewusst zurückgestellt, bis Xiaomi CarWith läuft.
-- **2-Phasen-Ansatz:**
-  1. **Phase A (`packages/`):** Host-First-Entwicklung, Protokoll-Cores, Simulator (`nbt_sim`) und Read-Only-Deployer in **Blood** (`anomalyco/blood`).
-  2. **Phase B (`targets/nbt_qnx65_x86/`):** Portierung der verifizierten Module auf **C/C++ für BMW NBT / QNX 6.5 x86**.
-- **Branch-Modell:** Sequenzielle Zusammenarbeit von **Antigravity** und **OpenAI Codex** direkt auf `main` (siehe [AGENTS.md](./AGENTS.md) und [docs/HANDOFF.md](./docs/HANDOFF.md)).
+**Xiaomi CarWith hat Vorrang.** Der Linux-Host prüft Sitzungslogik, Paketformate und Fehlerfälle mit synthetischen Daten. Ein erfolgreicher Test mit dem Xiaomi 18 Pro Max oder dem BMW NBT steht noch aus. Android Auto (M4) und Apple CarPlay (M5) bleiben bis dahin zurückgestellt.
+
+- Der [Blood-Simulator](packages/nbt_sim/README.md) zeigt 1280×480 Pixel und verarbeitet iDrive-Eingaben. Das [Beispiel-Replay](packages/nbt_sim/examples/oem.json) prüft 19 Ereignisse mit 464 Bildern und 928 synthetischen Paketen. `nbt_sim` stellt keine Telefonverbindung her.
+- [Session](packages/core/README.md) und [Launcher](packages/idrive_hmi/README.md) geben PDC, Rückfahrkamera, Warnung und MENU sofort Vorrang. Dreimal MEDIA mit höchstens 750 ms Abstand oder Favorit 6 startet die Projektion. Taste 8 bleibt standardmäßig den Sportanzeigen vorbehalten.
+- [Transport](packages/transport/README.md) und [CarWith](packages/proto_carwith/README.md) modellieren beide Wege von `dual_auto`. CarLife verwendet USB mit TCP-Weiterleitungen. Das drahtlose Verfahren wird mit simuliertem Handover geprüft. Eine automatische Umschaltung am Fahrzeug ist noch offen.
+- Der [C++98-Kern](targets/nbt_qnx65_x86/README.md) enthält die **Laptop-Probe** für die CarLife-Kanäle Steuerung und Video. [Ablauf mit autorisiertem ADB](scripts/README.md). BMW-HAL und [Deployer](packages/deployer/README.md) arbeiten bisher mit Testadaptern. Es gibt keine Freigabe für eine Installation am Fahrzeug.
+
+[Alle Prüfkommandos](tests/README.md) und [aktuelle Ergebnisse](docs/HANDOFF.md) sind separat dokumentiert. Für einen ersten Test ohne Fahrzeug nach [Installation von Blood](docs/BLOOD_TOOLCHAIN.md) und den [Linux-Bibliotheken](packages/nbt_sim/README.md) genügen diese Befehle im Repository-Stamm.
+
+```sh
+mkdir -p build
+blood --frozen build nbt_sim.main -o build/nbt_sim
+./build/nbt_sim --replay packages/nbt_sim/examples/oem.json --headless
+```
 
 ## Wichtige Dokumente
 
@@ -17,7 +25,7 @@ Projekt zur nativen Integration von **Xiaomi CarWith** (Priorität 1), **Android
 - [Architektur](./docs/ARCHITECTURE.md) – 2-Phasen-Design, Bluetooth-vs.-WLAN/USB-Fakten, Schichtenmodell und Sicherheitsgrenzen.
 - [Blood-Toolchain](./docs/BLOOD_TOOLCHAIN.md) – Installation, Workflow und Pre-Alpha-Leitplanken für `anomalyco/blood`.
 - [Zielklärung](./docs/ZIELKLAERUNG.md) – Getroffene Entscheidungen und noch offene Hardware-/Telefon-Nachweise.
-- Protokollspezifikationen:
+- Protokolle und Quellen
   - [Xiaomi CarWith / CarLife / ICCOA CarLink (Prio 1)](./docs/protocols/XIAOMI_CARWITH.md)
   - [Android Auto / AAP (Prio 2)](./docs/protocols/ANDROID_AUTO.md)
   - [Apple CarPlay (Prio 3)](./docs/protocols/APPLE_CARPLAY.md)

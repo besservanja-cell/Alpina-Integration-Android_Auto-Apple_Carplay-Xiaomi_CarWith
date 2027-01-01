@@ -38,10 +38,13 @@ class QnxScreenDisplay : public core::IDisplay {
 public:
     QnxScreenDisplay();
     void select(core::Source::Value source);
+    // Call from the serialized HAL event loop. Loss of the listener revokes permission.
     void set_oem_video_active(bool active);
+    void invalidate_oem_video();
+    bool camera_state_known() const { return camera_known_; }
     bool oem_video_active() const { return oem_video_active_; }
     bool can_show_projection() const {
-        return active_source_ == core::Source::Projection && !oem_video_active_;
+        return active_source_ == core::Source::Projection && camera_known_ && !oem_video_active_;
     }
     bool present(const core::VideoFrame& frame);
 
@@ -53,6 +56,7 @@ private:
     void update_z_order();
 
     core::Source::Value active_source_;
+    bool camera_known_;
     bool oem_video_active_;
     int32_t z_order_;
     uint64_t presented_frames_;
@@ -61,8 +65,8 @@ private:
 /// HU_NBT BMW Audiomanager / A2I output adapter stub (`input_multich_0`, gated on source `0xF3`).
 class QnxIoAudioOut : public core::IAudioOut {
 public:
-    QnxIoAudioOut();
-    void set_online_ent_active(bool active);
+    explicit QnxIoAudioOut(QnxScreenDisplay& display);
+    void set_a2i_source(uint8_t source);
     bool online_ent_active() const { return source_f3_active_; }
     void route(core::Source::Value source);
     bool play(const core::AudioPcm& pcm);
@@ -72,6 +76,7 @@ public:
 
 private:
     core::Source::Value active_source_;
+    const QnxScreenDisplay& display_;
     bool source_f3_active_;
     uint64_t played_packets_;
 };

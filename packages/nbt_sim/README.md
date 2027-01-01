@@ -34,7 +34,9 @@ blood build nbt_sim.main -o build/nbt_sim
 | Kippen | Vier Pfeiltasten | Vier Pfeile im Ring |
 | Drücken | `Enter` | Mitte des Reglers |
 | BACK kurz | Rücktaste kurz drücken | BACK |
-| BACK lang | `B` oder Rücktaste mindestens 550 ms halten | LANG |
+| BACK lang | `B` oder Rücktaste mindestens 700 ms halten | LANG |
+| MEDIA | `A`, dreimal mit jeweils höchstens 750 ms Abstand zum Starten | – |
+| Favoriten | `F1` bis `F8`, ab 700 ms langer Druck. Standard `F6`, Umbelegung bei laufender Projektion mit `F1` bis `F7` | – |
 | BMW-Menü | `M` | MENU |
 | PDC, Rückwärtsgang, Warnung ein/aus | `P`, `R`, `W` | Drei unabhängige Schalter |
 | Trennen, Timeout, Reset | `D`, `F`, `X` | TRENNEN und RESET je nach Zustand |
@@ -44,7 +46,7 @@ blood build nbt_sim.main -o build/nbt_sim
 
 Die Fenstergröße ist frei wählbar. Bei einem anderen Seitenverhältnis ergänzt SDL schwarze Ränder. Die Mauskoordinaten bleiben auf die logischen Bildpunkte bezogen.
 
-**Fahrzeugvorrang gilt auch während der Kopplung.** MENU, PDC, Rückwärtsgang und Warnung haben im selben Eingabezyklus Vorrang vor dem Handshake-Abschluss, Navigation und langem BACK. Diese Ereignisse brechen auch einen bereits gehaltenen BACK-Druck ab. Ein Reset löscht keine aktiven Fahrzeugsignale.
+**Fahrzeugvorrang gilt auch während der Kopplung.** MENU, PDC, Rückwärtsgang und Warnung haben im selben Eingabezyklus Vorrang vor dem Handshake-Abschluss, Navigation und langem BACK. Diese Ereignisse brechen auch gehaltene BACK- und Favoritentasten ab. Ein Reset löscht keine aktiven Fahrzeugsignale.
 
 ## Aufzeichnen und nachspielen
 
@@ -62,7 +64,9 @@ blood test
 
 ### Logformat Version 1
 
-Eine UTF-8-JSON-Datei enthält `version` und das Array `events`. Die Einträge sind nach `ms` (Millisekunden ab Sitzungsstart) sortiert. Bei Gleichstand gilt die Reihenfolge im Array. `event` bezeichnet die verarbeitete Eingabe oder ein Ereignis der virtuellen Verbindung. `End` muss genau einmal am Schluss stehen. Maximal 24 Stunden, 32 768 Einträge und 16 MiB pro Datei sind zulässig.
+Eine UTF-8-JSON-Datei enthält `version` und das Array `events`. Die Einträge sind nach `ms` (Millisekunden ab Sitzungsstart) sortiert. Bei Gleichstand stehen die OEM-Ereignisse zuerst. Eine Navigation oder ein Start im selben Zeitschritt wie eine Übersteuerung macht das Replay ungültig. `event` bezeichnet die verarbeitete Eingabe oder ein Ereignis der virtuellen Verbindung. `End` muss genau einmal am Schluss stehen. Maximal 24 Stunden, 32 768 Einträge und 16 MiB pro Datei sind zulässig.
+
+Auch `"Media"`, `{"FavoriteShort":{"button":6}}` und `{"FavoriteLong":{"button":7}}` sind zulässige Ereignisse. Unbekannte und doppelte Felder werden abgelehnt. Der [Vergleichstest](../../tests/replay_parity.py) übergibt dieselben Aufzeichnungen an beide CLIs.
 
 Jeder Eintrag enthält den erwarteten Zustand **nach** dem Ereignis. Das Replay berechnet ihn aus der FSM neu und vergleicht ihn mit dem Log.
 

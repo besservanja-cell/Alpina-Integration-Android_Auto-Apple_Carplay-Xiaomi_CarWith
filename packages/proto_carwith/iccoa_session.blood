@@ -16,13 +16,23 @@ pub struct IccoaConfig {
     pub handshake_timeout_ms: u64 = 10000
 }
 
-/// ICCOA CarLink wireless receiver: BLE/BT discovery -> Wi-Fi AP handover -> TCP streaming.
+@derive(Copy, Eq)
+priv enum Awaiting { SessionId, Capabilities, Start }
+
+/// Synthetic wireless receiver: BLE/BT discovery -> Wi-Fi AP handover -> TCP streaming.
 /// Reuses the shared video/audio/input pipeline types from M3a while keeping protocol logic distinct.
 pub struct IccoaReceiver {
     pub session: core.Session
     pub stage: IccoaStage = .Idle
     pub config: IccoaConfig
-    pub active_handover: Option<transport.WifiHandover> = .None
+    pub launcher: idrive_hmi.Launcher = idrive_hmi.Launcher.new(idrive_hmi.LauncherConfig {})
+    priv active_session_id: Option<u32> = .None
+    priv awaiting: Awaiting = .SessionId
+    priv wifi_owned: bool = false
+    priv skip_partial: bool = false
+    priv video: VideoLane = VideoLane {}
+    priv music_time: MediaTime = MediaTime {}
+    priv tts_time: MediaTime = MediaTime {}
     pub last_error: Option<str> = .None
     pub input_mode: InputMode
     pub nav_mode: idrive_hmi.Navigation
@@ -61,18 +71,32 @@ priv fn send_iccoa(msg_type: IccoaMsgType, payload: [u8])
     transport.Link.write(.Tcp(1), frame)?
 }
 
-/// Tear down all wireless/link resources and fall back cleanly to Idle with a readable reason.
+/// Release only the resources this receiver acquired. Clear physical sensor
+/// holds exclusively through sensor events, never on a network reset.
+priv fn teardown(mut r: IccoaReceiver)
+    needs { transport.BleDiscovery, transport.WifiAp, transport.Link, core.Display, core.AudioOut, core.Clock, core.Log } {
+    if r.stage == .Handshaking || r.stage == .Ready { transport.Link.close() }
+    if r.wifi_owned { transport.WifiAp.deactivate() }
+    if r.stage == .Advertising { transport.BleDiscovery.stop_advertising() }
+    r.wifi_owned = false
+    r.active_session_id = .None
+    r.stage = .Idle
+    r.awaiting = .SessionId
+    r.decoder = IccoaDecoder.new()
+    r.phone_caps = IccoaCapabilities.new(r.sip_key)
+    r.video = VideoLane {}
+    r.music_time = MediaTime {}
+    r.tts_time = MediaTime {}
+    r.skip_partial = false
+    r.launcher.reset_media_counter()
+    r.session.dispatch(.Reset)
+}
+
 priv fn fallback_to_idle(mut r: IccoaReceiver, err: core.ConnectionError, reason: str)
     needs { transport.BleDiscovery, transport.WifiAp, transport.Link, core.Display, core.AudioOut, core.Clock, core.Log } {
-    transport.BleDiscovery.stop_advertising()
-    transport.WifiAp.deactivate()
-    transport.Link.close()
-    r.stage = .Idle
-    r.active_handover = .None
-    r.decoder = IccoaDecoder.new()
-    r.last_error = .Some(reason.clone())
     r.session.dispatch(.Failed(err))
-    r.session.dispatch(.Reset)
+    r.last_error = .Some(reason.clone())
+    teardown(mut r)
 }
 
 priv fn wireless_reason(err: transport.WirelessError) -> str {
@@ -86,12 +110,16 @@ priv fn wireless_reason(err: transport.WirelessError) -> str {
     }
 }
 
-/// Start BLE/BT discovery for ICCOA CarLink unless blocked by PDC/Reverse/Warning.
 pub fn IccoaReceiver.start(mut r: IccoaReceiver)
     needs { transport.BleDiscovery, transport.WifiAp, transport.Link, core.Display, core.AudioOut, core.Clock, core.Log } {
-    r.last_error = .None
-    r.session.dispatch(.Project)
+    if r.stage != .Idle || r.session.blocked() { return }
+    if r.session.state() == .Idle { r.session.dispatch(.Project) }
     if r.session.state() != .Discovering { return }
+    r.last_error = .None
+    if r.config.discovery_timeout_ms == 0 || r.config.handshake_timeout_ms == 0 {
+        fallback_to_idle(mut r, .DeviceFault, "Invalid wireless timeouts")
+        return
+    }
     transport.BleDiscovery.start_advertising(r.config.advertisement) catch {
         err => {
             fallback_to_idle(mut r, err.to_core(), wireless_reason(err))
@@ -102,180 +130,71 @@ pub fn IccoaReceiver.start(mut r: IccoaReceiver)
     r.stage_started_ms = core.Clock.monotonic_ms()
 }
 
-/// Cleanly stop streaming/discovery, deactivate Wi-Fi AP, close sockets, and return to Idle.
 pub fn IccoaReceiver.stop(mut r: IccoaReceiver)
     needs { transport.BleDiscovery, transport.WifiAp, transport.Link, core.Display, core.AudioOut, core.Clock, core.Log } {
-    let stop_err: Option<core.ConnectionError> = .None
-    if r.stage == .Ready {
-        if (try send_iccoa(.SessionStop, [])).err() is .Some(err) {
-            stop_err = .Some(err.to_core())
+    r.session.dispatch(.Disconnect)
+    if r.stage == .Ready && !transport.Link.has_pending_write() {
+        if (try send_iccoa(.SessionStop, [])).is_err() {
+            r.last_error = .Some("Wireless stop could not be delivered")
         }
     }
-    transport.BleDiscovery.stop_advertising()
-    transport.WifiAp.deactivate()
-    transport.Link.close()
-    r.stage = .Idle
-    r.active_handover = .None
-    r.decoder = IccoaDecoder.new()
-    match stop_err {
-        .Some(err) => r.session.dispatch(.Failed(err)),
-        .None => r.session.dispatch(.Disconnect),
-    }
-    r.session.dispatch(.Reset)
+    teardown(mut r)
 }
 
-priv fn handle_handshake_frame(mut r: IccoaReceiver, frame: IccoaFrame)
-    needs { transport.BleDiscovery, transport.WifiAp, transport.Link, core.Display, core.AudioOut, core.Clock, core.Log } {
-    match frame.msg_type {
-        .AuthAck => {
-            let sid = decode_auth_session(frame.payload) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Malformed ICCOA AuthAck payload")
-                    return
-                },
-            }
-            let expected = match r.active_handover {
-                .Some(hw) => hw.session_id,
-                .None => {
-                    fallback_to_idle(mut r, .HandshakeRejected, "Missing active handover state during AuthAck")
-                    return
-                },
-            }
-            if sid != expected {
-                fallback_to_idle(mut r, .HandshakeRejected, "ICCOA AuthAck session ID mismatch")
-            }
+/// The synthetic session ID is a correlation check, never phone authentication.
+priv fn handshake(mut r: IccoaReceiver, f: IccoaFrame)
+    needs { transport.Link, core.Display, core.AudioOut, core.Clock, core.Log }
+    fails { transport.TransportError, core.ConnectionError } {
+    match (r.awaiting, f.msg_type) {
+        (.SessionId, .AuthAck) => {
+            let id = decode_auth_session(f.payload)?
+            if r.active_session_id != .Some(id) { fail core.ConnectionError.HandshakeRejected }
+            r.awaiting = .Capabilities
         },
-        .CapabilityAck => {
-            let caps = IccoaCapabilities.decode(frame.payload, r.sip_key) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Malformed ICCOA CapabilityAck payload")
-                    return
-                },
+        (.Capabilities, .CapabilityAck) => {
+            let caps = IccoaCapabilities.decode(f.payload, r.sip_key)?
+            if caps.len() == 0 || (caps.get("display") ?? "1280x480") != "1280x480" {
+                fail core.ConnectionError.HandshakeRejected
             }
             r.phone_caps = caps
+            r.awaiting = .Start
         },
-        .SessionStart => {
+        (.Start, .SessionStart) => {
+            if !f.payload.is_empty() { fail transport.TransportError.InvalidHeader }
+            if r.session.next(.HandshakeComplete).state() != .Streaming { send_iccoa(.SessionPause, [])? }
+            if transport.Link.has_pending_write() { fail transport.TransportError.LinkLost }
             r.stage = .Ready
             r.session.dispatch(.HandshakeComplete)
-            if r.session.state() != .Streaming {
-                // OEM override fired during discovery/handover/handshake; pause phone immediately.
-                send_iccoa(.SessionPause, []) catch {
-                    err => {
-                        fallback_to_idle(mut r, err.to_core(), "Failed to pause ICCOA session after OEM override")
-                    },
-                }
-            }
         },
-        _ => {},
+        _ => fail core.ConnectionError.HandshakeRejected,
     }
 }
 
-priv fn handle_ready_frame(mut r: IccoaReceiver, frame: IccoaFrame)
-    needs { transport.BleDiscovery, transport.WifiAp, transport.Link, core.Display, core.AudioOut, core.Clock, core.Log } {
-    match frame.msg_type {
-        .VideoStream => {
-            let ts_ms = decode_iccoa_media_ts(frame.payload) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Truncated ICCOA video frame")
-                    return
-                },
-            }
-            let body = transport.slice_checked(frame.payload, 4, frame.payload.len() - 4) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Invalid ICCOA video payload")
-                    return
-                },
-            }
-            let vf = core.VideoFrame {
-                timestamp_us: ts_ms.to_u64() * 1000,
-                width: r.negotiated_video.width,
-                height: r.negotiated_video.height,
-                data: body,
-            }
-            r.session.present(vf) catch {
-                err => {
-                    fallback_to_idle(mut r, err, "Display rejected ICCOA video frame")
-                },
-            }
-        },
-        .MediaAudioStream => {
-            let ts_ms = decode_iccoa_media_ts(frame.payload) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Truncated ICCOA media audio frame")
-                    return
-                },
-            }
-            let body = transport.slice_checked(frame.payload, 4, frame.payload.len() - 4) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Invalid ICCOA media audio payload")
-                    return
-                },
-            }
-            let samples = decode_pcm_i16(body) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Malformed ICCOA media PCM payload")
-                    return
-                },
-            }
-            let pcm = core.AudioPcm {
-                timestamp_us: ts_ms.to_u64() * 1000,
-                sample_rate_hz: r.media_audio.sample_rate_hz,
-                channels: r.media_audio.channels,
-                samples: samples,
-            }
-            r.session.play(pcm) catch {
-                err => {
-                    fallback_to_idle(mut r, err, "Audio output rejected ICCOA media PCM")
-                },
-            }
-        },
-        .TtsAudioStream => {
-            let ts_ms = decode_iccoa_media_ts(frame.payload) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Truncated ICCOA TTS audio frame")
-                    return
-                },
-            }
-            let body = transport.slice_checked(frame.payload, 4, frame.payload.len() - 4) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Invalid ICCOA TTS audio payload")
-                    return
-                },
-            }
-            let samples = decode_pcm_i16(body) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Malformed ICCOA TTS PCM payload")
-                    return
-                },
-            }
-            let pcm = core.AudioPcm {
-                timestamp_us: ts_ms.to_u64() * 1000,
-                sample_rate_hz: r.tts_audio.sample_rate_hz,
-                channels: r.tts_audio.channels,
-                samples: samples,
-            }
-            r.session.play(pcm) catch {
-                err => {
-                    fallback_to_idle(mut r, err, "Audio output rejected ICCOA TTS PCM")
-                },
-            }
-        },
-        .Heartbeat => {
-            send_iccoa(.HeartbeatAck, frame.payload) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Failed to send ICCOA HeartbeatAck")
-                },
-            }
-        },
-        .SessionStop => r.stop(),
-        _ => {},
+priv fn process_media(mut r: IccoaReceiver, f: IccoaFrame, visible: bool)
+    needs { core.Display, core.AudioOut } fails { transport.TransportError, core.ConnectionError } {
+    let stamp = decode_iccoa_media_ts(f.payload)?
+    let data = f.payload[4..]
+    if data.is_empty() { fail transport.TransportError.InvalidHeader }
+    if f.msg_type == .VideoStream {
+        r.video.deliver(stamp, data, visible, r.session)?
+        return
     }
+    let music = f.msg_type == .MediaAudioStream
+    let fmt = if music { r.media_audio } else { r.tts_audio }
+    if fmt.channels == 0 || data.len() % (fmt.channels.to_u64() * 2) != 0 { fail transport.TransportError.InvalidHeader }
+    let timestamp = if music { r.music_time.accept(stamp) } else { r.tts_time.accept(stamp) }
+    let .Some(us) = timestamp else { return }
+    if !visible { return }
+    r.session.play(core.AudioPcm {
+        timestamp_us: us, sample_rate_hz: fmt.sample_rate_hz,
+        channels: fmt.channels, samples: decode_pcm_i16(data)?,
+    })?
 }
 
 priv fn step_advertising(mut r: IccoaReceiver)
     needs { transport.BleDiscovery, transport.WifiAp, transport.Link, core.Display, core.AudioOut, core.Clock, core.Log } {
     let now = core.Clock.monotonic_ms()
-    if now >= r.stage_started_ms && (now - r.stage_started_ms) >= r.config.discovery_timeout_ms {
+    if now < r.stage_started_ms || (now - r.stage_started_ms) >= r.config.discovery_timeout_ms {
         fallback_to_idle(mut r, .Timeout, "BLE/BT discovery timed out waiting for Wi-Fi handover")
         return
     }
@@ -304,14 +223,15 @@ priv fn step_advertising(mut r: IccoaReceiver)
                     return
                 },
             }
-            transport.Link.open(.WifiTcp, 1) catch {
+            r.wifi_owned = true
+            transport.Link.open_wifi(hw.ip, hw.control_port) catch {
                 err => {
                     fallback_to_idle(mut r, err.to_core(), "Failed to open ICCOA CarLink Wi-Fi TCP socket")
                     return
                 },
             }
             let sid = hw.session_id
-            r.active_handover = .Some(hw)
+            r.active_session_id = .Some(sid)
             r.session.dispatch(.Discovered)
             r.stage = .Handshaking
             r.stage_started_ms = core.Clock.monotonic_ms()
@@ -341,110 +261,88 @@ priv fn step_advertising(mut r: IccoaReceiver)
     }
 }
 
-priv fn step_link(mut r: IccoaReceiver, is_handshake: bool)
-    needs { transport.BleDiscovery, transport.WifiAp, transport.Link, core.Display, core.AudioOut, core.Clock, core.Log } {
-    if is_handshake {
+priv fn step_link(mut r: IccoaReceiver)
+    needs { transport.Link, core.Display, core.AudioOut, core.Clock, core.Log }
+    fails { transport.TransportError, core.ConnectionError } {
+    if r.stage == .Handshaking {
         let now = core.Clock.monotonic_ms()
-        if now >= r.stage_started_ms && (now - r.stage_started_ms) >= r.config.handshake_timeout_ms {
-            fallback_to_idle(mut r, .Timeout, "ICCOA CarLink Wi-Fi handshake timed out")
-            return
+        if now < r.stage_started_ms || now - r.stage_started_ms >= r.config.handshake_timeout_ms {
+            fail core.ConnectionError.Timeout
         }
     }
-    let read_res = transport.Link.read() catch {
-        err => {
-            fallback_to_idle(mut r, err.to_core(), "ICCOA CarLink Wi-Fi read failed")
-            return
-        },
-    }
-    match read_res {
+    let incoming = transport.Link.read()?
+    match move incoming {
         .Pending => {},
         .Eof => {
-            if is_handshake {
-                fallback_to_idle(mut r, .LinkLost, "ICCOA CarLink Wi-Fi closed during handshake")
-            } else {
-                r.stop()
-            }
+            if r.decoder.buffered_len() != 0 { fail core.ConnectionError.InvalidFrame }
+            if r.stage == .Handshaking { fail core.ConnectionError.LinkLost }
+            r.session.dispatch(.Disconnect)
         },
         .Data(chunk) => {
-            if chunk.route != .Tcp(1) {
-                fallback_to_idle(mut r, .InvalidFrame, "Unexpected route on ICCOA CarLink Wi-Fi link")
-                return
-            }
-            r.decoder.push(chunk.bytes) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "ICCOA CarLink frame buffer exceeded")
-                    return
-                },
-            }
-            while r.stage == .Handshaking || r.stage == .Ready {
-                let maybe = r.decoder.next_frame() catch {
-                    err => {
-                        fallback_to_idle(mut r, err.to_core(), "Malformed ICCOA CarLink frame header")
+            if chunk.route != .Tcp(1) || chunk.bytes.is_empty() { fail core.ConnectionError.InvalidFrame }
+            r.decoder.push(chunk.bytes)?
+            while r.decoder.next_frame()? is .Some(f) {
+                if f.flags != 0 { fail core.ConnectionError.InvalidFrame }
+                let visible = !r.skip_partial && r.session.state() == .Streaming
+                r.skip_partial = false
+                if r.stage == .Handshaking {
+                    handshake(mut r, f)?
+                    continue
+                }
+                match f.msg_type {
+                    .VideoStream | .MediaAudioStream | .TtsAudioStream => process_media(mut r, f, visible)?,
+                    .Heartbeat => send_iccoa(.HeartbeatAck, f.payload)?,
+                    .SessionStop => {
+                        if !f.payload.is_empty() { fail core.ConnectionError.InvalidFrame }
+                        r.session.dispatch(.Disconnect)
                         return
                     },
-                }
-                let .Some(frame) = maybe else { break }
-                if r.stage == .Handshaking {
-                    handle_handshake_frame(mut r, frame)
-                } else {
-                    handle_ready_frame(mut r, frame)
+                    _ => fail core.ConnectionError.InvalidFrame,
                 }
             }
         },
     }
 }
 
-/// Process one step with strict OEM/input priority before wireless discovery or Wi-Fi traffic.
+priv fn active_step(mut r: IccoaReceiver, before: core.SessionState, keys: [idrive_hmi.Key])
+    needs { transport.Link, core.Display, core.AudioOut, core.Clock, core.Log }
+    fails { transport.TransportError, core.ConnectionError } {
+    let after = r.session.state()
+    if before == .Streaming && after == .Backgrounded {
+        r.video.suspend()
+        if transport.Link.has_pending_write() { fail transport.TransportError.LinkLost }
+        send_iccoa(.SessionPause, [])?
+    } else if before == .Backgrounded && after == .Streaming {
+        r.skip_partial = r.decoder.buffered_len() != 0
+        send_iccoa(.SessionResume, [])?
+    }
+    if r.stage == .Ready {
+        for key in keys {
+            let mapped = map_key(key, r.input_mode, mut r.cursor)
+            if encode_iccoa_input(mapped)? is .Some(bytes) { transport.Link.write(.Tcp(1), bytes)? }
+        }
+    }
+    step_link(mut r)?
+}
+
+/// Always apply the complete local priority batch before any transport work.
 pub fn IccoaReceiver.poll_and_step(mut r: IccoaReceiver)
     needs { transport.BleDiscovery, transport.WifiAp, transport.Link, core.InputSource, core.Display, core.AudioOut, core.Clock, core.Log } {
-    // Priority 1: Poll iDrive / vehicle safety overrides first.
     let before = r.session.state()
-    let maybe_key = idrive_hmi.poll(mut r.session, r.nav_mode)
-    let after = r.session.state()
-
-    if r.stage == .Ready {
-        if before == .Streaming && after == .Backgrounded {
-            send_iccoa(.SessionPause, []) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Failed to pause ICCOA CarLink session")
-                    return
-                },
-            }
-        } else if before == .Backgrounded && after == .Streaming {
-            send_iccoa(.SessionResume, []) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Failed to resume ICCOA CarLink session")
-                    return
-                },
-            }
-        }
-    }
-
-    if maybe_key is .Some(key) {
-        if r.stage == .Ready {
-            let mapped = map_key(key, r.input_mode, mut r.cursor)
-            let encoded = encode_iccoa_input(mapped) catch {
-                err => {
-                    fallback_to_idle(mut r, err.to_core(), "Failed to encode ICCOA input event")
-                    return
-                },
-            }
-            if encoded is .Some(bytes) {
-                transport.Link.write(.Tcp(1), bytes) catch {
-                    err => {
-                        fallback_to_idle(mut r, err.to_core(), "Failed to write ICCOA input event")
-                        return
-                    },
-                }
-            }
-        }
-    }
-
-    // Priority 2: Advance discovery handover or Wi-Fi TCP session.
+    let keys = r.launcher.poll_batch(mut r.session, r.nav_mode)
     match r.stage {
-        .Idle => {},
+        .Idle => { if r.session.state() == .Discovering { r.start() } },
         .Advertising => step_advertising(mut r),
-        .Handshaking => step_link(mut r, true),
-        .Ready => step_link(mut r, false),
+        .Handshaking | .Ready => {
+            active_step(mut r, before, keys) catch {
+                core.ConnectionError.HandshakeRejected => fallback_to_idle(mut r, .HandshakeRejected, "Wireless handshake rejected"),
+                core.ConnectionError.Timeout => fallback_to_idle(mut r, .Timeout, "Wireless handshake timed out"),
+                core.ConnectionError.InvalidFrame => fallback_to_idle(mut r, .InvalidFrame, "Invalid wireless frame"),
+                core.ConnectionError.LinkLost => fallback_to_idle(mut r, .LinkLost, "Wireless connection lost"),
+                core.ConnectionError.DeviceFault => fallback_to_idle(mut r, .DeviceFault, "Wireless output failed"),
+                err => fallback_to_idle(mut r, err.to_core(), "Wireless I/O or framing error"),
+            }
+            if r.session.state() == .Disconnected { teardown(mut r) }
+        },
     }
 }

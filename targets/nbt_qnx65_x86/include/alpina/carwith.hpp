@@ -40,7 +40,8 @@ struct WireError {
         FrameTooLarge = 1,
         TruncatedFrame = 2,
         InvalidHeader = 3,
-        InvalidHandover = 4
+        InvalidHandover = 4,
+        WrongRoute = 5
     };
 };
 
@@ -65,8 +66,8 @@ const uint32_t KEY_UP = 23;          // HARD_KEY_SELECTOR_UP
 const uint32_t KEY_DOWN = 24;        // HARD_KEY_SELECTOR_DOWN
 const uint32_t KEY_MEDIA = 31;       // HARD_KEY_MEDIA_START
 const uint32_t KEY_VOICE = 33;       // HARD_KEY_VR_START
-const uint32_t KEY_TELEPHONE = 34;   // Extended / unverified placeholder
-const uint32_t KEY_NAVIGATION = 35;  // Extended / unverified placeholder
+const uint32_t KEY_TELEPHONE = 29;   // Baidu KEYCODE_TEL
+const uint32_t KEY_NAVIGATION = 11;  // Baidu KEYCODE_NAVI
 
 struct TouchPoint {
     uint16_t x;
@@ -121,6 +122,24 @@ bool is_media_channel(CarLifeChannel::Value ch);
 // Source-verified Baidu CarLife 4.0 hex message IDs (`wangxso/mcarplay`, `CarLifeProtocol.kt`).
 struct CarLifeMsgType {
     enum Value {
+        HuStatistics = 0x00018027,
+        MdForeground = 0x0001001B,
+        MdBackground = 0x0001001C,
+        ReturnToCar = 0x00010021,
+        AuthResponse = 0x00010049,
+        AuthResult = 0x0001004B,
+        KeyRequest = 0x0001006A,
+        EncryptionSetup = 0x0001006C,
+        EncryptionReady = 0x0001006E,
+        MediaStop = 0x00030002,
+        MediaPause = 0x00030003,
+        MediaResume = 0x00030004,
+        TtsStop = 0x00040002,
+        VoiceInit = 0x00050002,
+        VoiceStop = 0x00050004,
+        VoiceInterrupt = 0x00050006,
+        MicUplink = 0x00058001,
+        TouchMove = 0x00068004,
         ProtocolVersion = 0x00018001,
         ProtocolVersionMatch = 0x00010002,
         HuInfo = 0x00018003,
@@ -139,8 +158,8 @@ struct CarLifeMsgType {
         MediaNormalData = 0x00030006,
         TtsInit = 0x00040001,
         TtsNormalData = 0x00040003,
-        MicRecordData = 0x00050003,
-        TouchSingleClick = 0x00068002,
+        VoiceData = 0x00050003,
+        TouchDown = 0x00068002,
         TouchUp = 0x00068003,
         CarHardKey = 0x00068008
     };
@@ -164,16 +183,19 @@ WireError::Value encode_ctrl(CarLifeMsgType::Value msg_type, const std::vector<u
 // Exact CarLife 4.0 12-byte BE media header (`>III`): [0..4] len, [4..8] timestamp_ms, [8..12] msg_type.
 WireError::Value encode_media(CarLifeMsgType::Value msg_type, uint32_t timestamp_ms, const std::vector<uint8_t>& payload, std::vector<uint8_t>& out);
 
+WireError::Value encode_input(const CarLifeInput& input, std::vector<uint8_t>& out);
+
 class ChannelDecoder {
 public:
     explicit ChannelDecoder(CarLifeChannel::Value channel);
-    size_t buffered_len() const { return buf_.size(); }
+    size_t buffered_len() const { return buf_.size() - offset_; }
     WireError::Value push(const uint8_t* data, size_t len);
     WireError::Value next_frame(bool& has_frame, WireFrame& out_frame);
 
 private:
     CarLifeChannel::Value channel_;
     std::vector<uint8_t> buf_;
+    size_t offset_;
 };
 
 // ICCOA CarLink wireless handover & framing (M3b).
@@ -246,13 +268,14 @@ WireError::Value encode_iccoa_input(const CarLifeInput& input, bool& has_frame, 
 
 class IccoaDecoder {
 public:
-    IccoaDecoder() {}
-    size_t buffered_len() const { return buf_.size(); }
+    IccoaDecoder() : offset_(0) {}
+    size_t buffered_len() const { return buf_.size() - offset_; }
     WireError::Value push(const uint8_t* data, size_t len);
     WireError::Value next_frame(bool& has_frame, IccoaFrame& out_frame);
 
 private:
     std::vector<uint8_t> buf_;
+    size_t offset_;
 };
 
 } // namespace carwith

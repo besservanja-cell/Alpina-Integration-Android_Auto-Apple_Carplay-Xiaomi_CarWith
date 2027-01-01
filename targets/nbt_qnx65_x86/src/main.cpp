@@ -1,11 +1,53 @@
 #include <cstddef>
-#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <string>
 #include "alpina/carlife_client.hpp"
 #include "alpina/config.hpp"
 #include "alpina/replay.hpp"
+
+namespace {
+
+bool positive_decimal(const char* text, uint32_t limit, uint32_t& result) {
+    result = 0;
+    for (const char* c = text; *c; ++c) {
+        if (*c < '0' || *c > '9') return false;
+        const uint32_t digit = static_cast<uint32_t>(*c - '0');
+        if (result > (limit - digit) / 10) return false;
+        result = result * 10 + digit;
+    }
+    return result != 0;
+}
+
+bool parse_probe(int argc, char** argv, alpina::carlife_client::CarLifeProbeConfig& cfg) {
+    bool host = false, cmd = false, video = false, timeout = false;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg(argv[i]);
+        if (arg.empty()) return false;
+        if (arg[0] != '-') {
+            if (host) return false;
+            cfg.host = arg;
+            host = true;
+            continue;
+        }
+        if (++i == argc) return false;
+        uint32_t value = 0;
+        if (arg == "--cmd-port" && !cmd && positive_decimal(argv[i], 65535, value)) {
+            cmd = true;
+            cfg.cmd_port = static_cast<uint16_t>(value);
+        } else if (arg == "--video-port" && !video && positive_decimal(argv[i], 65535, value)) {
+            video = true;
+            cfg.video_port = static_cast<uint16_t>(value);
+        } else if (arg == "--timeout-ms" && !timeout &&
+                   positive_decimal(argv[i], alpina::carlife_client::MAX_PROBE_TIMEOUT_MS, value)) {
+            timeout = true;
+            cfg.timeout_ms = value;
+        } else return false;
+    }
+    return cfg.cmd_port != cfg.video_port;
+}
+
+} // namespace
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "--version") == 0) {
@@ -25,7 +67,7 @@ int main(int argc, char** argv) {
                   << " fav=" << (cfg.launcher.has_favorite_button ? static_cast<unsigned int>(cfg.launcher.favorite_button) : 0)
                   << " usb=" << (cfg.usb_carlife_enabled ? "on" : "off")
                   << " wireless=" << (cfg.wireless_ble_wifi_enabled ? "on" : "off")
-                  << " pdc_override=on menu_override=on\n";
+                  << " pdc_override=on menu_override=on warning_override=on\n";
         return 0;
     }
     if (argc == 3 && std::strcmp(argv[1], "--replay") == 0) {
@@ -40,19 +82,9 @@ int main(int argc, char** argv) {
     }
     if (argc >= 2 && std::strcmp(argv[1], "--probe-carlife") == 0) {
         alpina::carlife_client::CarLifeProbeConfig pcfg;
-        for (int i = 2; i < argc; ++i) {
-            if (std::strcmp(argv[i], "--cmd-port") == 0 && i + 1 < argc) {
-                pcfg.cmd_port = static_cast<uint16_t>(std::strtoul(argv[++i], NULL, 10));
-            } else if (std::strcmp(argv[i], "--video-port") == 0 && i + 1 < argc) {
-                pcfg.video_port = static_cast<uint16_t>(std::strtoul(argv[++i], NULL, 10));
-            } else if (std::strcmp(argv[i], "--timeout-ms") == 0 && i + 1 < argc) {
-                pcfg.timeout_ms = static_cast<uint32_t>(std::strtoul(argv[++i], NULL, 10));
-            } else if (argv[i][0] != '-') {
-                pcfg.host = argv[i];
-            } else {
-                std::cerr << "Unknown option: " << argv[i] << "\n";
-                return 2;
-            }
+        if (!parse_probe(argc, argv, pcfg)) {
+            std::cerr << "Expected one IPv4 host at most, distinct ports 1..65535 and timeout 1..120000 ms.\n";
+            return 2;
         }
         alpina::carlife_client::CarLifeProbeReport report;
         std::string err;
@@ -67,6 +99,6 @@ int main(int argc, char** argv) {
                   << " note=\"" << report.status_note << "\"\n";
         return 0;
     }
-    std::cerr << "Usage: alpina_carwith_nbt --version | --config <json> | --replay <oem.json> | --probe-carlife [host] [--cmd-port P] [--video-port P] [--timeout-ms MS]\n";
+    std::cerr << "Usage: alpina_carwith_nbt --version | --config <json> | --replay <oem.json> | --probe-carlife [IPv4] [--cmd-port P] [--video-port P] [--timeout-ms MS]\n";
     return 2;
 }

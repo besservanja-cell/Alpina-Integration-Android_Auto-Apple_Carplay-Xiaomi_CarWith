@@ -129,3 +129,47 @@ test "PDC and MENU reset partial MEDIA taps and block favorite or triple-MEDIA l
         assert s.state() == .Discovering
     }
 }
+
+test "MEDIA rejects duplicate timestamps, wrap and missing deadlines, accepting exactly 750 ms" {
+    provide { LaunchTestHal } {
+        let launcher = Launcher.new(LauncherConfig {})
+        let s = core.Session.new(.XiaomiCarWith, .Usb)
+        let times: Vec<u64> = [std.u64.MAX - 1, std.u64.MAX, 0, 0, 0, 751, 1501]
+        for at in times {
+            LaunchClockCtrl.set_ms(at)
+            assert launcher.handle(mut s, .Media, .Rotary) == .Consumed
+            assert s.state() == .Idle
+        }
+        LaunchClockCtrl.set_ms(2251)
+        assert launcher.handle(mut s, .Media, .Rotary) == .TriggeredProject
+        s.dispatch(.Discovered)
+        let _ = launcher.handle(mut s, .Menu, .Rotary)
+        assert launcher.handle(mut s, .FavoriteShort(6), .Rotary) == .Consumed
+        s.dispatch(.HandshakeComplete)
+        assert s.state() == .Backgrounded
+    }
+}
+
+test "invalid favorites and long Sportanzeigen press cannot steal the active shortcut" {
+    provide { LaunchTestHal } {
+        let s = core.Session.new(.XiaomiCarWith, .Usb)
+        let launcher = Launcher.new(LauncherConfig {})
+        assert launcher.handle(mut s, .FavoriteShort(6), .Rotary) == .TriggeredProject
+        s.dispatch(.Discovered)
+        s.dispatch(.HandshakeComplete)
+        for n in 0..256 {
+            let button = n.to_u8()
+            if button >= 1 && button <= 7 { continue }
+            assert launcher.handle(mut s, .FavoriteShort(button), .Rotary) == .Consumed
+            assert launcher.handle(mut s, .FavoriteLong(button), .Rotary) == .Consumed
+            assert launcher.config.favorite_button == .Some(6)
+        }
+        assert launcher.handle(mut s, .FavoriteLong(7), .Rotary) == .BoundFavorite(7)
+        let _ = launcher.handle(mut s, .Warning(true), .Rotary)
+        assert launcher.handle(mut s, .FavoriteLong(6), .Rotary) == .Consumed
+        assert s.state() == .Backgrounded && launcher.config.favorite_button == .Some(7)
+        let _ = launcher.handle(mut s, .Warning(false), .Rotary)
+        let configured = Launcher.new(LauncherConfig { favorite_button: .Some(8) })
+        assert configured.handle(mut s, .FavoriteShort(8), .Rotary) == .TriggeredProject
+    }
+}

@@ -4,6 +4,20 @@
 *.pem
 *.key
 *.p12
+*.pfx
+*.cer
+*.crt
+*.der
+*.p7b
+*.p7c
+config/*.local.json
+
+# Private vehicle and phone evidence
+*.[pP][dD][fF]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[hH][eE][iI][cC]
+*.[hH][eE][iI][fF]
 
 # OS & Editors
 .DS_Store
@@ -24,6 +38,7 @@ out/
 *.so
 *.a
 *.log
+__pycache__/
 
 # Default Blood entry-point outputs
 /nbt_sim

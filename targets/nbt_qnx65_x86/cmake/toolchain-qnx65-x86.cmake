@@ -1,27 +1,27 @@
 # CMake toolchain file for BMW HU_NBT (QNX SDP 6.5.0, 32-bit x86, GCC 4.4.2).
-# Flags verified from `valinet/nbt-aacp` (`scripts/build_qnx.py`).
-# Requires a legitimately installed QNX 6.5.0 SDP with QNX_HOST and QNX_TARGET set.
-# Typical QNX runtime link libraries: -lsocket -lm -lusbdi
-# Optional local HU_NBT HMI libs (copy from your own NBT; never commit):
-#   /opt/hmi/lib/libAppFramework.A.so
-#   /opt/hmi/lib/libCoreFramework.A.so
+# Source the licensed SDP environment first. qcc selects target headers via QNX_TARGET.
 
 set(CMAKE_SYSTEM_NAME QNX)
 set(CMAKE_SYSTEM_PROCESSOR x86)
 
-if(NOT DEFINED ENV{QNX_HOST} OR NOT DEFINED ENV{QNX_TARGET})
+if(NOT IS_ABSOLUTE "$ENV{QNX_HOST}" OR NOT IS_ABSOLUTE "$ENV{QNX_TARGET}"
+   OR NOT EXISTS "$ENV{QNX_HOST}/usr/bin/qcc" OR NOT IS_DIRECTORY "$ENV{QNX_TARGET}/x86"
+   OR NOT EXISTS "$ENV{QNX_HOST}/usr/bin/ntox86-ar"
+   OR NOT EXISTS "$ENV{QNX_HOST}/usr/bin/ntox86-ranlib"
+   OR NOT IS_DIRECTORY "$ENV{QNX_TARGET}/usr/include")
     message(FATAL_ERROR "Set QNX_HOST and QNX_TARGET from your QNX 6.5.0 SDP before cross-compiling.")
 endif()
 
 set(QNX_HOST "$ENV{QNX_HOST}")
 set(QNX_TARGET "$ENV{QNX_TARGET}")
 
-set(CMAKE_C_COMPILER "${QNX_HOST}/usr/bin/qcc")
 set(CMAKE_CXX_COMPILER "${QNX_HOST}/usr/bin/qcc")
-set(CMAKE_C_FLAGS_INIT "-V4.4.2,gcc_ntox86 -D_QNX_SOURCE")
-set(CMAKE_CXX_FLAGS_INIT "-V4.4.2,gcc_ntox86_cpp -lang-c++ -D_QNX_SOURCE")
+set(CMAKE_CXX_FLAGS_INIT "-V4.4.2,gcc_ntox86_cpp -lang-c++")
 
-set(CMAKE_FIND_ROOT_PATH "${QNX_TARGET}")
+set(CMAKE_AR "$ENV{QNX_HOST}/usr/bin/ntox86-ar" CACHE FILEPATH "QNX x86 archiver")
+set(CMAKE_RANLIB "$ENV{QNX_HOST}/usr/bin/ntox86-ranlib" CACHE FILEPATH "QNX x86 ranlib")
+set(CMAKE_FIND_ROOT_PATH "$ENV{QNX_TARGET}/x86" "$ENV{QNX_TARGET}")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)

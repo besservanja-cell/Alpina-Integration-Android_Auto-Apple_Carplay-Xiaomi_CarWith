@@ -47,7 +47,7 @@ Session Session::next(const SessionEvent& event) const {
                         break;
                     case SessionState::Discovering:
                     case SessionState::Handshaking:
-                        out.requested_ = true;
+                        // Do not resurrect an OEM-cancelled foreground request.
                         break;
                     case SessionState::Backgrounded:
                         out.phase_ = SessionState::Streaming;

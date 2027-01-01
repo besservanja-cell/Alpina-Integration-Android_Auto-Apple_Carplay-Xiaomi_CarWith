@@ -95,3 +95,30 @@ test "MENU cancels help and BACK even when its key arrives first in a batch" {
     c.accept(Sim {}, RawEvent { kind: 0x401, button: 1, x_or_key_or_wheel: 957, y_or_direction: 367 }, 950, mut batch)
     assert !c.display_only && batch.is_empty()
 }
+
+test "MEDIA and F1 to F8 send one edge and cancel held favorites on OEM priority" {
+    let c = Controls {}
+    let s = Sim {}
+    let pending: Vec<Command> = []
+    assert keyboard('a', false) == .Some(.Media)
+    assert keyboard('a', true).is_none()
+    for i in 0..8 {
+        let index = i.to_i32()
+        let button = (i + 1).to_u8()
+        let down = RawEvent { kind: 0x300, x_or_key_or_wheel: F1 + index }
+        let up = RawEvent { kind: 0x301, x_or_key_or_wheel: F1 + index }
+        c.accept(s, down, 0, mut pending)
+        c.accept(s, up, HOLD_MS - 1, mut pending)
+        c.accept(s, down, 1000, mut pending)
+        c.hold(1000 + HOLD_MS, mut pending)
+        c.accept(s, up, 2000, mut pending)
+        assert pending == [.FavoriteShort { button }, .FavoriteLong { button }]
+        pending.clear()
+        c.accept(s, down, 3000, mut pending)
+        pending.push(.Menu)
+        c.hold(3800, mut pending)
+        c.accept(s, up, 3900, mut pending)
+        assert pending == [.Menu]
+        pending.clear()
+    }
+}

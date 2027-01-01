@@ -56,6 +56,8 @@ test "an OEM request during connection cancels pending foreground even after rel
     let searching = Session.new(.AppleCarPlay, .BluetoothWifi).next(.Project)
     let hidden = searching.next(.Menu).next(.Discovered).next(.HandshakeComplete)
     assert hidden.state() == .Backgrounded
+    assert searching.next(.Menu).next(.Project).next(.Discovered).next(.Project).next(.HandshakeComplete) == hidden
+    assert searching.next(.Reverse(true)).next(.Reverse(false)).next(.Project).next(.Discovered).next(.HandshakeComplete) == hidden
     let negotiating = searching.next(.Discovered).next(.Reverse(true))
     assert negotiating.next(.Project).next(.Reverse(false)).next(.HandshakeComplete) == hidden
     assert hidden.next(.Project).state() == .Streaming

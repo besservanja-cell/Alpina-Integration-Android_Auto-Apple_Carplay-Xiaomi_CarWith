@@ -130,3 +130,17 @@ test "wifi tcp enforces mode, handles short writes, and leaks zero sockets" {
         assert std.sim.NetCtrl.open_socket_count() == 1
     }
 }
+
+test "handover rejects control characters, oversized port tables and non-ASCII PSKs" {
+    let bad = sample_handover()
+    bad.ssid = "bench\nlog"
+    assert (try bad.validate()).err() == .Some(.InvalidHandover)
+    bad = sample_handover()
+    bad.passphrase = "synthetic\nvalue"
+    assert (try bad.validate()).err() == .Some(.InvalidHandover)
+    bad.passphrase = "synthetic-ü"
+    assert (try bad.validate()).err() == .Some(.InvalidHandover)
+    bad = sample_handover()
+    bad.media_ports = [1,2,3,4,5,6,7,8]
+    assert (try bad.validate()).err() == .Some(.InvalidHandover)
+}

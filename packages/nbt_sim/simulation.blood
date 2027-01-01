@@ -7,10 +7,12 @@ priv const STEP_MS: u64 = 1000
 
 /// Device-independent replay vocabulary. Only the virtual link emits Found and Ready.
 @derive(Copy, Eq, std.Json, Show)
+@std.Json(deny_unknown_fields)
 priv enum Command {
     CarWith, AndroidAuto, CarPlay, Transport,
     BackLong, Found, Ready, Disconnect, Timeout, Reset,
     TurnLeft, TurnRight, Press, Up, Right, Down, Left, Back,
+    Media, FavoriteShort { button: u8 }, FavoriteLong { button: u8 },
     Menu, Pdc, Reverse, Warning, End,
 }
 
@@ -67,6 +69,7 @@ priv layer HostBoard(at: u64, initial: Outputs): core.Display, core.AudioOut, co
 
 @derive(Eq)
 priv struct Sim {
+    priv launcher: idrive_hmi.Launcher = idrive_hmi.Launcher.new(idrive_hmi.LauncherConfig {})
     priv session: core.Session = core.Session.new(.XiaomiCarWith, .Usb)
     priv output: Outputs = Outputs {}
     priv ms: u64 = 0
@@ -152,6 +155,9 @@ priv fn controller(session: core.Session, cmd: Command) -> Option<core.InputEven
         .Reverse => .Some(.Reverse(!session.reverse_active())),
         .Warning => .Some(.Warning(!session.warning_active())),
         .Menu => .Some(.Menu),
+        .Media => .Some(.Media),
+        .FavoriteShort { button } => .Some(.FavoriteShort(button)),
+        .FavoriteLong { button } => .Some(.FavoriteLong(button)),
         .BackLong => .Some(.BackLong),
         .Back => .Some(.BackShort),
         .Press => .Some(.Press),
@@ -174,12 +180,14 @@ priv fn execute(mut s: Sim, cmd: Command) {
     provide { HostBoard(s.ms, s.output) } {
         if controller(s.session, cmd) is .Some(input) {
             let mode: idrive_hmi.Navigation = if s.session.protocol() == .XiaomiCarWith { .Dpad } else { .Rotary }
-            if idrive_hmi.handle(mut s.session, input, mode) is .Some(key) {
-                s.key(key)
+            match s.launcher.handle(mut s.session, input, mode) {
+                .ForwardedKey(key) => s.key(key),
+                .TriggeredProject => s.menu = false,
+                _ => {},
             }
             if cmd == .Menu { s.menu = true }
-            if cmd == .BackLong && !s.session.blocked() { s.menu = false }
         } else {
+            s.launcher.reset_media_counter()
             match cmd {
                 .Found => s.session.dispatch(.Discovered),
                 .Ready => s.session.dispatch(.HandshakeComplete),

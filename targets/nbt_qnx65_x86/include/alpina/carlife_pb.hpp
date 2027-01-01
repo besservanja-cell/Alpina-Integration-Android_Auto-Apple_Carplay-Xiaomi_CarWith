@@ -53,6 +53,10 @@ carwith::WireError::Value pb_decode_varint(const uint8_t* data, size_t len, size
 void pb_encode_protocol_version(const ProtocolVersion& v, std::vector<uint8_t>& out);
 carwith::WireError::Value pb_decode_protocol_version(const std::vector<uint8_t>& data, ProtocolVersion& out);
 
+carwith::WireError::Value pb_version_matched(const std::vector<uint8_t>& data, bool& matched);
+void pb_host_statistics(std::vector<uint8_t>& out);
+carwith::WireError::Value pb_decode_audio_format(const std::vector<uint8_t>& data, uint32_t& rate, uint8_t& channels);
+
 void pb_encode_video_format(const VideoFormat& cfg, std::vector<uint8_t>& out);
 carwith::WireError::Value pb_decode_video_format(const std::vector<uint8_t>& data, VideoFormat& out);
 

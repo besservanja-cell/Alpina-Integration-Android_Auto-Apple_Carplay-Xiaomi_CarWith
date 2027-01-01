@@ -1,0 +1,76 @@
+namespace proto_carwith
+
+// Installed only in the temporary test workspace by codec_parity.py.
+// Compare decoded values via canonical encodings, not only success/failure.
+priv fn decode_case(kind: u8, data: [u8]) -> Option<Vec<u8>> fails { transport.TransportError } {
+    if CarLifeChannel.from_lane(kind) is .Some(ch) {
+        let decoder = ChannelDecoder.new(ch)
+        decoder.push(data)?
+        let .Some(f) = decoder.next_frame()? else { return .None }
+        if ch.is_media() { return .Some(encode_media(f.msg_type, f.timestamp_ms, f.payload)?) }
+        return .Some(encode_ctrl(f.msg_type, f.payload)?)
+    }
+    let out: Vec<u8> = []
+    match kind {
+        7 => .Some(pb_encode_protocol_version(pb_decode_protocol_version(data)?)),
+        8 => .Some(pb_encode_video_format(pb_decode_video_format(data)?)),
+        9 => .Some(pb_encode_device_info(pb_decode_device_info(data)?)),
+        10 => {
+            out.push(if pb_version_matched(data)? { 1 } else { 2 })
+            .Some(out)
+        },
+        11 => .Some(pb_encode_touch_point(pb_decode_touch_point(data)?)),
+        12 => .Some(pb_encode_hard_key(pb_decode_hard_key(data)?)),
+        13 => {
+            let fmt = pb_decode_audio_format(data)?
+            pb_encode_varint(mut out, fmt.sample_rate_hz.to_u64())
+            out.push(fmt.channels)
+            .Some(out)
+        },
+        14 => {
+            let map = PbFeatureMap.decode(data, pb_test_sip_key())?
+            out.push(map.len().to_u8())
+            if map.get("DISABLE_RESOLUTION_OPTION") is .Some(value) {
+                pb_encode_varint(mut out, value.to_u64())
+            }
+            .Some(out)
+        },
+        15 => {
+            let decoder = IccoaDecoder.new()
+            decoder.push(data)?
+            let .Some(f) = decoder.next_frame()? else { return .None }
+            .Some(encode_iccoa_frame(f.msg_type, f.flags, f.payload)?)
+        },
+        _ => fail .BadConfig,
+    }
+}
+
+@derive(std.Json, Show, Eq)
+priv struct CodecCase {
+    priv kind: u8
+    priv data: Vec<u8>
+    priv status: u8
+    priv result: Vec<u8>
+}
+
+test "differential CarWith corpus" {
+    let cases = std.json.decode<Vec<CodecCase>>(case_json())?
+    assert !cases.is_empty()
+    for row in cases {
+        let result: Vec<u8> = []
+        let code: u8 = match try decode_case(row.kind, row.data) {
+            .Ok(.Some(bytes)) => {
+                result = move bytes
+                0
+            },
+            .Ok(.None) => 6,
+            .Err(.FrameTooLarge) => 1,
+            .Err(.TruncatedFrame) => 2,
+            .Err(.InvalidHeader) => 3,
+            .Err(.WrongRoute) => 5,
+            .Err(_) => 255,
+        }
+        let actual = CodecCase { kind: row.kind, data: row.data.clone(), status: code, result }
+        assert actual == row
+    }
+}

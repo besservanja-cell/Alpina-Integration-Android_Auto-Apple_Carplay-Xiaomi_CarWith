@@ -52,12 +52,13 @@ priv fn help(c: Canvas) needs { Cairo, std.mem.Arena } {
         ("B / ⌫ halten", "BACK lang · starten / fortsetzen"), ("M", "MENU · zu BMW iDrive"),
         ("1 / 2 / 3", "Protokoll wählen in Idle"), ("T", "USB / Funk wechseln in Idle"),
         ("P / R / W", "PDC / Rückwärts / Warnung"), ("D / F", "Trennen / Timeout simulieren"),
+        ("A", "3× MEDIA · starten"), ("F1–F8", "Favorit · halten zum Belegen"),
         ("X", "Nach Trennung zurücksetzen"), ("Esc / Q", "Beenden · Aufnahme speichern"),
     ]
     for i in 0..entries.len() {
         let (keys, title) = entries[i]
-        let x = 40.0 + (i / 6).to_f64() * 421.0
-        let y = 126.0 + (i % 6).to_f64() * 39.0
+        let x = 40.0 + (i / 7).to_f64() * 421.0
+        let y = 126.0 + (i % 7).to_f64() * 33.0
         rect(c, x, y, 96.0, 28.0, 0x243244, 5.0)
         center(c, x + 48.0, y + 19.0, keys, 13.5, WHITE, true)
         label(c, x + 109.0, y + 20.0, title, 15.0, WHITE)

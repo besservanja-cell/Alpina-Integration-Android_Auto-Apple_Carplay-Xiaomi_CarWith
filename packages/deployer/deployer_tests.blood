@@ -191,7 +191,8 @@ test "dry-run writes nothing, approved apply verifies readback, and rollback res
         assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .Some([10, 20, 30, 40])
         assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([50, 60, 70])
 
-        rollback(backup)?
+        let restored = rollback(manifest, backup, .Apply { user_approved: true }, policy)?
+        assert restored.rolled_back && restored.written_paths.len() == 2
         assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .None
         assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([9, 8, 7, 6])
         assert MockTargetControl.remove_count() == 1
@@ -218,5 +219,163 @@ test "mid-deploy write error and readback corruption trigger automatic rollback"
         assert (try execute_deploy(manifest, .Some(backup), .Apply { user_approved: true }, policy)).err() == .Some(.ChecksumMismatch)
         assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .None
         assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([99, 98, 97])
+    }
+}
+
+test "only canonical mock install paths and bounded artifacts are accepted" {
+    let unsafe_paths: Vec<str> = [
+        "/", "/opt/alpina/", "/opt/alpina", "/opt/alpina2/bin", "/opt/alpina/.",
+        "/opt/alpina/../etc", "/opt/alpina/a/./b", "/opt/alpina/a//b",
+        "/opt/alpina/dir/", "/opt/alpina/b\nlog", "/opt/alpina/x\\y", "/opt/alpina/a;cmd",
+        "/opt/alpina//binary", "/opt/alpina/a/../../b", "/etc/other",
+    ]
+    for path in unsafe_paths { assert !is_safe_target_path(path) }
+    assert is_safe_target_path("/opt/alpina/bin/alpina_carwith_nbt")
+    let m = sample_manifest()
+    m.entries[1] = make_entry("/opt/alpina/carwith_daemon/child", [1])
+    assert (try m.validate()).err() == .Some(.InvalidPath)
+    m.entries[1] = make_entry("/opt/alpina/empty", [])
+    assert (try m.validate()).err() == .Some(.EmptyArtifact)
+    for _ in 0..63 { m.entries.push(make_entry("/opt/alpina/file", [1])) }
+    assert (try m.validate()).err() == .Some(.SizeLimit)
+    assert (try checked_size(0, std.u64.MAX)).err() == .Some(.SizeLimit)
+    assert (try checked_size(MAX_ARCHIVE_BYTES, 1)).err() == .Some(.SizeLimit)
+    assert !valid_version("  ") && !valid_version("a\nb")
+}
+
+test "no extra or duplicated backup path can reach a writer or remover" {
+    let m = sample_manifest()
+    let p = PreflightPolicy {}
+    let approved = DeployMode.Apply { user_approved: true }
+    provide { MockNbtTarget } {
+        let plan = inspect_deploy(m, p)?
+        assert plan.written_paths.is_empty() && !plan.rolled_back
+        let backup = create_backup(m)?
+        let extra = backup.clone()
+        extra.entries.push(BackupEntry {
+            target_path: "/opt/alpina/unrelated", existed: false, original_bytes: .None, original_sha256: .None,
+        })
+        MockTargetControl.seed_file("/opt/alpina/unrelated", [1,2])
+        assert (try execute_deploy(m, .Some(extra.clone()), approved, p)).err() == .Some(.BackupIncomplete)
+        assert (try rollback(m, extra, approved, p)).err() == .Some(.BackupIncomplete)
+        let duplicate = backup.clone()
+        duplicate.entries[1] = backup.entries[0].clone()
+        assert (try rollback(m, duplicate, approved, p)).err() == .Some(.BackupIncomplete)
+        assert (try rollback(m, backup, .ReadOnly, p)).err() == .Some(.ApprovalRequired)
+        assert (try rollback(m, backup, .DryRun, p)).err() == .Some(.ApprovalRequired)
+        assert (try rollback(m, backup, .Apply { user_approved: false }, p)).err() == .Some(.ApprovalRequired)
+        assert MockTargetControl.get_file("/opt/alpina/unrelated") == .Some([1,2])
+        assert MockTargetControl.write_count() == 0 && MockTargetControl.remove_count() == 0
+    }
+}
+
+test "stale or corrupted archives and foreign files are refused before mutation" {
+    let m = sample_manifest()
+    let p = PreflightPolicy {}
+    let approved = DeployMode.Apply { user_approved: true }
+    provide { MockNbtTarget } {
+        MockTargetControl.seed_file("/opt/alpina/carwith.conf", [7])
+        let backup = create_backup(m)?
+        let corrupt = backup.clone()
+        corrupt.entries[1].original_bytes = .Some([8])
+        assert (try rollback(m, corrupt, approved, p)).err() == .Some(.ChecksumMismatch)
+        let stale = backup.clone()
+        stale.target_sw_version = "other-version"
+        assert (try execute_deploy(m, .Some(stale), approved, p)).err() == .Some(.StaleBackup)
+        MockTargetControl.seed_file("/opt/alpina/carwith.conf", [9])
+        assert (try execute_deploy(m, .Some(backup.clone()), approved, p)).err() == .Some(.StaleBackup)
+        assert (try execute_deploy(m, .Some(backup.clone()), .DryRun, p)).err() == .Some(.StaleBackup)
+        assert (try rollback(m, backup, approved, p)).err() == .Some(.StaleBackup)
+        assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([9])
+        assert MockTargetControl.write_count() == 0 && MockTargetControl.remove_count() == 0
+    }
+}
+
+test "readback I/O faults trigger recovery and failed rollback continues with earlier paths" {
+    let m = sample_manifest()
+    let p = PreflightPolicy {}
+    let approved = DeployMode.Apply { user_approved: true }
+    provide { MockNbtTarget } {
+        MockTargetControl.seed_file("/opt/alpina/carwith.conf", [99])
+        let backup = create_backup(m)?
+        MockTargetControl.fail_readback_on("/opt/alpina/carwith.conf")
+        assert (try execute_deploy(m, .Some(backup.clone()), approved, p)).err() == .Some(.TargetUnreachable)
+        assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .None
+        assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([99])
+        let _ = execute_deploy(m, .Some(backup.clone()), approved, p)?
+        MockTargetControl.fail_write_on(.Some("/opt/alpina/carwith.conf"))
+        assert (try rollback(m, backup, approved, p)).err() == .Some(.RollbackFailed)
+        // The first file is still restored after the second failed in reverse order.
+        assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .None
+        let remaining = rollback(m, backup, approved, p)?
+        assert remaining.written_paths.len() == 1
+        assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([99])
+        let again = rollback(m, backup, approved, p)?
+        assert again.written_paths.is_empty()
+    }
+}
+
+test "rollback verifies deletion and does not touch files beyond an aborted write" {
+    let m = sample_manifest()
+    let p = PreflightPolicy {}
+    let approved = DeployMode.Apply { user_approved: true }
+    provide { MockNbtTarget } {
+        let backup = create_backup(m)?
+        MockTargetControl.fail_write_on(.Some("/opt/alpina/carwith_daemon"))
+        assert (try execute_deploy(m, .Some(backup.clone()), approved, p)).err() == .Some(.WriteFailed)
+        assert MockTargetControl.write_count() == 1 && MockTargetControl.remove_count() == 0
+        MockTargetControl.corrupt_write_on(.Some("/opt/alpina/carwith.conf"))
+        MockTargetControl.skip_next_remove()
+        assert (try execute_deploy(m, .Some(backup.clone()), approved, p)).err() == .Some(.RollbackFailed)
+        assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .None
+        assert MockTargetControl.get_file("/opt/alpina/carwith.conf").is_some()
+        assert MockTargetControl.remove_count() == 2
+    }
+}
+
+test "atomic preconditions leave a changed target alone and roll back earlier writes" {
+    let m = sample_manifest()
+    let p = PreflightPolicy {}
+    let approved = DeployMode.Apply { user_approved: true }
+    provide { MockNbtTarget } {
+        let backup = create_backup(m)?
+        MockTargetControl.change_before_write("/opt/alpina/carwith.conf")
+        assert (try execute_deploy(m, .Some(backup.clone()), approved, p)).err() == .Some(.StaleBackup)
+        assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([88])
+        assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .None
+        assert MockTargetControl.write_count() == 1 && MockTargetControl.remove_count() == 1
+        // The same rule applies to a stale deletion.
+        assert (try NbtWriter.remove_file("/opt/alpina/carwith.conf", m.entries[1].sha256)).err() == .Some(.StaleBackup)
+        assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([88])
+    }
+}
+
+test "release size cannot block an approved removal-only rollback under an explicit space policy" {
+    let m = sample_manifest()
+    let approved = DeployMode.Apply { user_approved: true }
+    provide { MockNbtTarget } {
+        MockTargetControl.set_info(hu_nbt_info(.InternalPresent, 262144))
+        let backup = create_backup(m)?
+        let _ = execute_deploy(m, .Some(backup.clone()), approved, PreflightPolicy {})?
+        MockTargetControl.set_info(hu_nbt_info(.InternalPresent, 0))
+        assert (try rollback(m, backup, approved, PreflightPolicy {})).err() == .Some(.InsufficientSpace)
+        let result = rollback(m, backup, approved, PreflightPolicy { min_free_space_kib: 0 })?
+        assert result.rolled_back && result.written_paths.len() == 2
+        assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .None
+        assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .None
+    }
+}
+
+test "automatic recovery preserves a third-party edit between commit and readback" {
+    let m = sample_manifest()
+    let approved = DeployMode.Apply { user_approved: true }
+    provide { MockNbtTarget } {
+        let backup = create_backup(m)?
+        MockTargetControl.change_after_write("/opt/alpina/carwith.conf")
+        let attempt = try execute_deploy(m, .Some(backup), approved, PreflightPolicy {})
+        assert attempt.err() == .Some(.RollbackFailed)
+        assert MockTargetControl.get_file("/opt/alpina/carwith.conf") == .Some([77])
+        assert MockTargetControl.get_file("/opt/alpina/carwith_daemon") == .None
+        assert MockTargetControl.remove_count() == 1
     }
 }

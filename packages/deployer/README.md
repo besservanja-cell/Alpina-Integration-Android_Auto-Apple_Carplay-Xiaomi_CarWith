@@ -1,20 +1,10 @@
-# `packages/deployer`
+# Deployer und Rücksicherung
 
-Laptop-/Companion-Tool für den ENET/OBD2 Pre-Flight-Check und die sichere Paket-Bereitstellung (Phase A in **Blood**, Meilenstein **M6**).
+Der Blood-Kern arbeitet mit einem simulierten Ziel. Es gibt keinen Zugriff auf das Fahrzeug. `caps: []` und `test_caps: []` halten Betriebssystemrechte aus dem Paket heraus.
 
-## Umgesetzte Module (M6)
-- **`preflight.blood`:** `HeadunitType`, `MapFamily`, `WifiHardware`, `DeployError`, `TargetInfo`, `PreflightPolicy`, `PreflightReport` und `validate_preflight()` (erlaubt ausschließlich `HU_NBT` + `NEXT`, nicht-leere Softwareversion und ausreichenden freien Speicher; prüft WLAN-Hardwarestatus).
-- **`manifest.blood`:** `sha256_bytes()` über `std.crypto.sha256`, `is_safe_target_path()` (keine relativen Pfade, kein NUL, kein `..`), `ReleaseManifest.validate()` und `BackupArchive.verify_covers()`.
-- **`deploy.blood`:** `DeployMode` (`ReadOnly` als Standard, `DryRun`, `Apply { user_approved }`), `service NbtTarget`, `run_preflight()`, `create_backup()`, `rollback()`, `execute_deploy()` (mit SHA-256-Readback-Prüfung und automatischem Rollback bei Schreibfehler oder Korruption) sowie `layer MockNbtTarget` / `service MockTargetControl`.
-- **`deployer_tests.blood`:** 6 Tests gegen `MockNbtTarget` (Pre-Flight-Erfolg/Hard-Abort, Manifest-Integrität, fehlendes/unvollständiges Backup, Approval-Gate, Dry-Run/Apply/Rollback, automatisches Rollback bei Fehler und Readback-Korruption).
+1. **Lesend prüfen.** [`run_preflight` und `inspect_deploy`](deploy.blood) benötigen ausschließlich `NbtTarget`. Die [Kompatibilitätsprüfung](preflight.blood) verlangt `HU_NBT`, Kartenfamilie `NEXT`, einen gültigen Softwarestand und ausreichend freien Speicher. Fehlendes WLAN wird gemeldet.
+2. **Plan und Backup prüfen.** Das [Manifest](manifest.blood) erlaubt bis zu 64 eindeutige, voneinander unabhängige Dateipfade im simulierten Verzeichnis `/opt/alpina/`. Obergrenzen sind 16 MiB pro Datei und 32 MiB je Archiv. `create_backup` erfasst auch ursprünglich fehlende Dateien. Die Prüfung vergleicht Zielsoftware, Release, Pfadmenge, Größen, SHA-256 und den aktuellen Dateistand.
+3. **Schreiben freigeben.** Standard ist `ReadOnly`. `DryRun` prüft den Plan einschließlich Backup ohne Änderung. Erst `Apply { user_approved: true }` und der separate Dienst `NbtWriter` erlauben einen Schreibversuch. Der Testadapter vergleicht den erwarteten Dateistand unter derselben Sperre wie die Änderung. Er meldet die Prüfsumme der tatsächlich geschriebenen Daten. Jedes Ergebnis wird neu gelesen und geprüft.
+4. **Rücksichern.** Nach einem Fehler werden nur bestätigte Schreibvorgänge mit unverändertem Dateistand in umgekehrter Reihenfolge rückgängig gemacht. Auch die Löschung neu angelegter Dateien wird verifiziert. Eine fremde Änderung nach dem Schreiben bleibt erhalten und führt zu `RollbackFailed`. Ein einzelner Fehler stoppt die weiteren Rücksicherungsversuche nicht. Ein manueller `rollback` braucht Manifest, passendes Backup, Freigabe und Prüfrichtlinie.
 
-## Capabilities
-- `caps: []`, `test_caps: []` (reiner Core ohne Netzwerk- oder Dateisystemzugriff in Phase A).
-
-## Sicherheitsprinzipien
-- **Standardmäßig strikt read-only:** Identifiziert Headunit-Typ (`HU_NBT` vs. auszuschließende `NBT Evo`, `CIC`, `EntryNav`), Kartenname (`NEXT`), Softwarestand, Speicherplatz und WLAN-Hardware.
-- **Backup- und Rollback-Pflicht:** Prüft SHA-256-Manifeste und verweigert jegliche Schreibaktion ohne vollständiges Backup und explizite Nutzerfreigabe (`user_approved: true`).
-- **Keine Schutzumgehung:** Keine eingebauten Passwörter, Exploits oder unautorisierten Patches.
-
-## Noch offen (Phase B)
-- Autorisierte ENET-/SSH-Transportanbindung an ein echtes `HU_NBT`-Fahrzeug (erst nach Abschluss von **M7** und Nutzerfreigabe am stehenden Fahrzeug in **M9**).
+Die [Tests](deployer_tests.blood) simulieren unter anderem ein veraltetes Backup, unvollständige Daten, beschädigte Schreibvorgänge und Fehler bei der Rücksicherung. Ein späterer autorisierter Adapter muss Pfade gegen Symlinks absichern, Änderungen atomar vergleichen und austauschen sowie Backups dauerhaft und unabhängig vom Ziel aufbewahren. Prüfsummen allein belegen keine Herkunft. Die [lokale Paketierung](../../scripts/README.md) erteilt keine Freigabe für das Fahrzeug.

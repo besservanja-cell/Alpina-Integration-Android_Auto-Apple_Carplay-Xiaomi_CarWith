@@ -70,6 +70,24 @@ pub fn default_ports() -> Vec<u16> {
 /// Source-verified Baidu CarLife 4.0 message IDs from `wangxso/mcarplay` (`CarLifeProtocol.kt`).
 @derive(Copy, Eq, Hash, Show)
 pub enum CarLifeMsgType {
+    HuStatistics,
+    MdForeground,
+    MdBackground,
+    ReturnToCar,
+    AuthResponse,
+    AuthResult,
+    KeyRequest,
+    EncryptionSetup,
+    EncryptionReady,
+    MediaStop,
+    MediaPause,
+    MediaResume,
+    TtsStop,
+    VoiceInit,
+    VoiceStop,
+    VoiceInterrupt,
+    MicUplink,
+    TouchMove,
     ProtocolVersion,
     ProtocolVersionMatch,
     HuInfo,
@@ -88,14 +106,32 @@ pub enum CarLifeMsgType {
     MediaNormalData,
     TtsInit,
     TtsNormalData,
-    MicRecordData,
-    TouchSingleClick,
+    VoiceData,
+    TouchDown,
     TouchUp,
     CarHardKey,
 }
 
 pub fn CarLifeMsgType.code(t: CarLifeMsgType) -> u32 {
     match t {
+        .HuStatistics => 0x00018027,
+        .MdForeground => 0x0001001B,
+        .MdBackground => 0x0001001C,
+        .ReturnToCar => 0x00010021,
+        .AuthResponse => 0x00010049,
+        .AuthResult => 0x0001004B,
+        .KeyRequest => 0x0001006A,
+        .EncryptionSetup => 0x0001006C,
+        .EncryptionReady => 0x0001006E,
+        .MediaStop => 0x00030002,
+        .MediaPause => 0x00030003,
+        .MediaResume => 0x00030004,
+        .TtsStop => 0x00040002,
+        .VoiceInit => 0x00050002,
+        .VoiceStop => 0x00050004,
+        .VoiceInterrupt => 0x00050006,
+        .MicUplink => 0x00058001,
+        .TouchMove => 0x00068004,
         .ProtocolVersion => 0x00018001,
         .ProtocolVersionMatch => 0x00010002,
         .HuInfo => 0x00018003,
@@ -114,8 +150,8 @@ pub fn CarLifeMsgType.code(t: CarLifeMsgType) -> u32 {
         .MediaNormalData => 0x00030006,
         .TtsInit => 0x00040001,
         .TtsNormalData => 0x00040003,
-        .MicRecordData => 0x00050003,
-        .TouchSingleClick => 0x00068002,
+        .VoiceData => 0x00050003,
+        .TouchDown => 0x00068002,
         .TouchUp => 0x00068003,
         .CarHardKey => 0x00068008,
     }
@@ -123,6 +159,24 @@ pub fn CarLifeMsgType.code(t: CarLifeMsgType) -> u32 {
 
 pub fn CarLifeMsgType.from_code(code: u32) -> Option<CarLifeMsgType> {
     match code {
+        0x00018027 => .Some(.HuStatistics),
+        0x0001001B => .Some(.MdForeground),
+        0x0001001C => .Some(.MdBackground),
+        0x00010021 => .Some(.ReturnToCar),
+        0x00010049 => .Some(.AuthResponse),
+        0x0001004B => .Some(.AuthResult),
+        0x0001006A => .Some(.KeyRequest),
+        0x0001006C => .Some(.EncryptionSetup),
+        0x0001006E => .Some(.EncryptionReady),
+        0x00030002 => .Some(.MediaStop),
+        0x00030003 => .Some(.MediaPause),
+        0x00030004 => .Some(.MediaResume),
+        0x00040002 => .Some(.TtsStop),
+        0x00050002 => .Some(.VoiceInit),
+        0x00050004 => .Some(.VoiceStop),
+        0x00050006 => .Some(.VoiceInterrupt),
+        0x00058001 => .Some(.MicUplink),
+        0x00068004 => .Some(.TouchMove),
         0x00018001 => .Some(.ProtocolVersion),
         0x00010002 => .Some(.ProtocolVersionMatch),
         0x00018003 => .Some(.HuInfo),
@@ -141,8 +195,8 @@ pub fn CarLifeMsgType.from_code(code: u32) -> Option<CarLifeMsgType> {
         0x00030006 => .Some(.MediaNormalData),
         0x00040001 => .Some(.TtsInit),
         0x00040003 => .Some(.TtsNormalData),
-        0x00050003 => .Some(.MicRecordData),
-        0x00068002 => .Some(.TouchSingleClick),
+        0x00050003 => .Some(.VoiceData),
+        0x00068002 => .Some(.TouchDown),
         0x00068003 => .Some(.TouchUp),
         0x00068008 => .Some(.CarHardKey),
         _ => .None,
@@ -158,6 +212,8 @@ pub struct WireFrame {
 }
 
 pub fn encode_ctrl(msg_type: CarLifeMsgType, payload: [u8]) -> Vec<u8> fails { transport.TransportError } {
+    let lane = msg_type.code() >> 16
+    if lane != 1 && lane != 6 { fail .WrongRoute }
     if payload.len() > MAX_CTRL_PAYLOAD { fail .FrameTooLarge }
     let out: Vec<u8> = Vec.with_capacity<u8>(CTRL_HEADER_LEN + payload.len())
     out.push_u16_be(payload.len().to_u16())
@@ -168,6 +224,8 @@ pub fn encode_ctrl(msg_type: CarLifeMsgType, payload: [u8]) -> Vec<u8> fails { t
 }
 
 pub fn encode_media(msg_type: CarLifeMsgType, timestamp_ms: u32, payload: [u8]) -> Vec<u8> fails { transport.TransportError } {
+    let lane = msg_type.code() >> 16
+    if lane < 2 || lane > 5 { fail .WrongRoute }
     if payload.len() > MAX_MEDIA_PAYLOAD { fail .FrameTooLarge }
     let out: Vec<u8> = Vec.with_capacity<u8>(MEDIA_HEADER_LEN + payload.len())
     out.push_u32_be(payload.len().to_u32())
@@ -180,7 +238,7 @@ pub fn encode_media(msg_type: CarLifeMsgType, timestamp_ms: u32, payload: [u8]) 
 /// Streaming per-channel accumulator supporting arbitrary TCP splits and coalesced frames.
 pub struct ChannelDecoder {
     priv channel: CarLifeChannel
-    priv buf: Vec<u8> = []
+    priv buf: transport.FrameBuffer = transport.FrameBuffer.new()
 }
 
 pub fn ChannelDecoder.new(channel: CarLifeChannel) -> ChannelDecoder {
@@ -195,62 +253,35 @@ pub fn ChannelDecoder.push(mut d: ChannelDecoder, chunk: [u8]) fails { transport
     } else {
         CTRL_HEADER_LEN + MAX_CTRL_PAYLOAD
     }
-    transport.append_bounded(mut d.buf, chunk, limit)?
+    d.buf.push(chunk, limit)?
 }
 
 pub fn ChannelDecoder.next_frame(mut d: ChannelDecoder) -> Option<WireFrame> fails { transport.TransportError } {
-    if d.channel.is_media() {
-        if d.buf.len() < MEDIA_HEADER_LEN { return .None }
-        let payload_len = transport.read_u32_be(d.buf, 0)?.to_u64()
-        if payload_len > MAX_MEDIA_PAYLOAD { fail .FrameTooLarge }
-        let ts_ms = transport.read_u32_be(d.buf, 4)?
-        let raw_type = transport.read_u32_be(d.buf, 8)?
-        let msg_type = match CarLifeMsgType.from_code(raw_type) {
-            .Some(t) => t,
-            .None => fail .InvalidHeader,
-        }
-        let total = MEDIA_HEADER_LEN + payload_len
-        if d.buf.len() < total { return .None }
-        let payload = transport.slice_checked(d.buf, MEDIA_HEADER_LEN, payload_len)?
-        let _discard = transport.drain_front(mut d.buf, total)?
-        .Some(WireFrame { channel: d.channel, msg_type: msg_type, timestamp_ms: ts_ms, payload: payload })
+    let media = d.channel.is_media()
+    let header = if media { MEDIA_HEADER_LEN } else { CTRL_HEADER_LEN }
+    let bytes = d.buf.pending()
+    if bytes.len() < header { return .None }
+    let length = if media {
+        transport.read_u32_be(bytes, 0)?.to_u64()
     } else {
-        if d.buf.len() < CTRL_HEADER_LEN { return .None }
-        let payload_len = transport.read_u16_be(d.buf, 0)?.to_u64()
-        let reserved = transport.read_u16_be(d.buf, 2)?
-        if reserved != 0 || payload_len > MAX_CTRL_PAYLOAD { fail .InvalidHeader }
-        let raw_type = transport.read_u32_be(d.buf, 4)?
-        let msg_type = match CarLifeMsgType.from_code(raw_type) {
-            .Some(t) => t,
-            .None => fail .InvalidHeader,
-        }
-        let total = CTRL_HEADER_LEN + payload_len
-        if d.buf.len() < total { return .None }
-        let payload = transport.slice_checked(d.buf, CTRL_HEADER_LEN, payload_len)?
-        let _discard = transport.drain_front(mut d.buf, total)?
-        .Some(WireFrame { channel: d.channel, msg_type: msg_type, timestamp_ms: 0, payload: payload })
+        if transport.read_u16_be(bytes, 2)? != 0 { fail .InvalidHeader }
+        transport.read_u16_be(bytes, 0)?.to_u64()
     }
+    if media && length > MAX_MEDIA_PAYLOAD { fail .FrameTooLarge }
+    let raw = transport.read_u32_be(bytes, header - 4)?
+    let .Some(msg_type) = CarLifeMsgType.from_code(raw) else { fail .InvalidHeader }
+    if raw >> 16 != d.channel.lane().to_u32() { fail .WrongRoute }
+    if length > bytes.len() - header { return .None }
+    let timestamp_ms = if media { transport.read_u32_be(bytes, 4)? } else { 0 }
+    let payload = bytes[header..header + length].to_vec()
+    d.buf.consume(header + length)?
+    .Some(WireFrame { channel: d.channel, msg_type, timestamp_ms, payload })
 }
 
 @derive(Copy, Eq, Show)
 pub struct ProtocolVersion {
     pub major: u16
     pub minor: u16
-}
-
-pub fn encode_version(v: ProtocolVersion) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity<u8>(4)
-    out.push_u16_be(v.major)
-    out.push_u16_be(v.minor)
-    out
-}
-
-pub fn decode_version(payload: [u8]) -> ProtocolVersion fails { transport.TransportError } {
-    if payload.len() != 4 { fail .InvalidHeader }
-    ProtocolVersion {
-        major: transport.read_u16_be(payload, 0)?,
-        minor: transport.read_u16_be(payload, 2)?,
-    }
 }
 
 @derive(Copy, Eq, Show)
@@ -260,53 +291,21 @@ pub struct VideoConfig {
     pub fps: u8
 }
 
-pub fn encode_video_config(cfg: VideoConfig) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity<u8>(5)
-    out.push_u16_be(cfg.width)
-    out.push_u16_be(cfg.height)
-    out.push_byte(cfg.fps)
-    out
-}
-
-pub fn decode_video_config(payload: [u8]) -> VideoConfig fails { transport.TransportError } {
-    if payload.len() != 5 { fail .InvalidHeader }
-    VideoConfig {
-        width: transport.read_u16_be(payload, 0)?,
-        height: transport.read_u16_be(payload, 2)?,
-        fps: payload[4],
-    }
-}
-
 @derive(Copy, Eq, Show)
 pub struct AudioConfig {
     pub sample_rate_hz: u32
     pub channels: u8
 }
 
-pub fn encode_audio_config(cfg: AudioConfig) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity<u8>(5)
-    out.push_u32_be(cfg.sample_rate_hz)
-    out.push_byte(cfg.channels)
-    out
-}
-
-pub fn decode_audio_config(payload: [u8]) -> AudioConfig fails { transport.TransportError } {
-    if payload.len() != 5 { fail .InvalidHeader }
-    let rate = transport.read_u32_be(payload, 0)?
-    let ch = payload[4]
-    if rate == 0 || ch == 0 || ch > 8 { fail .InvalidHeader }
-    AudioConfig { sample_rate_hz: rate, channels: ch }
-}
-
 /// Decode little-endian signed 16-bit interleaved PCM samples from a media payload.
 pub fn decode_pcm_i16(payload: [u8]) -> Vec<i16> fails { transport.TransportError } {
+    if payload.len() > MAX_MEDIA_PAYLOAD { fail .FrameTooLarge }
     if payload.len() % 2 != 0 { fail .TruncatedFrame }
     let count = payload.len() / 2
     let out: Vec<i16> = Vec.with_capacity<i16>(count)
     let i: u64 = 0
     while i < count {
-        let raw = transport.read_u16_le(payload, i * 2)?
-        out.push(raw.to_i16())
+        out.push(std.bytes.load_i16_le(payload, i * 2))
         i += 1
     }
     out
@@ -316,95 +315,4 @@ pub fn decode_pcm_i16(payload: [u8]) -> Vec<i16> fails { transport.TransportErro
 pub struct TouchPoint {
     pub x: u16
     pub y: u16
-}
-
-pub fn encode_touch_click(pt: TouchPoint) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity<u8>(4)
-    out.push_u16_be(pt.x)
-    out.push_u16_be(pt.y)
-    out
-}
-
-pub fn decode_touch_click(payload: [u8]) -> TouchPoint fails { transport.TransportError } {
-    if payload.len() != 4 { fail .InvalidHeader }
-    TouchPoint {
-        x: transport.read_u16_be(payload, 0)?,
-        y: transport.read_u16_be(payload, 2)?,
-    }
-}
-
-pub fn encode_hard_key(code: u32) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity<u8>(4)
-    out.push_u32_be(code)
-    out
-}
-
-pub fn decode_hard_key(payload: [u8]) -> u32 fails { transport.TransportError } {
-    if payload.len() != 4 { fail .InvalidHeader }
-    transport.read_u32_be(payload, 0)?
-}
-
-/// Encode UTF-8 key-value feature entries (u16 count, then [u16 klen, key, u16 vlen, val]).
-pub fn encode_feature_pairs(pairs: Vec<(str, str)>) -> Vec<u8> fails { transport.TransportError } {
-    if pairs.len() > MAX_FEATURE_ENTRIES { fail .FrameTooLarge }
-    let out: Vec<u8> = []
-    out.push_u16_be(pairs.len().to_u16())
-    let i: u64 = 0
-    while i < pairs.len() {
-        let (k, v) = pairs[i]
-        let kb = std.bytes.of_str(k)
-        let vb = std.bytes.of_str(v)
-        if kb.len() > 65535 || vb.len() > 65535 { fail .FrameTooLarge }
-        out.push_u16_be(kb.len().to_u16())
-        out.push_bytes(kb)
-        out.push_u16_be(vb.len().to_u16())
-        out.push_bytes(vb)
-        i += 1
-    }
-    out
-}
-
-/// Untrusted feature config table backed by `std.SecureMap` (SipHash-1-3)
-/// to mitigate HashDoS without needing `std.sys.Random` inside this pure package.
-pub struct FeatureConfig {
-    priv map: std.SecureMap<str, str>
-}
-
-pub fn FeatureConfig.new(key: std.crypto.SipKey) -> FeatureConfig {
-    FeatureConfig { map: std.SecureMap.with_key<str, str>(key) }
-}
-
-pub fn FeatureConfig.decode(payload: [u8], key: std.crypto.SipKey) -> FeatureConfig fails { transport.TransportError } {
-    if payload.len() < 2 { fail .TruncatedFrame }
-    let count = transport.read_u16_be(payload, 0)?.to_u64()
-    if count > MAX_FEATURE_ENTRIES { fail .FrameTooLarge }
-    let map: std.SecureMap<str, str> = std.SecureMap.with_key<str, str>(key)
-    let pos: u64 = 2
-    let i: u64 = 0
-    while i < count {
-        let klen = transport.read_u16_be(payload, pos)?.to_u64()
-        pos += 2
-        let kbytes = transport.slice_checked(payload, pos, klen)?
-        pos += klen
-        let vlen = transport.read_u16_be(payload, pos)?.to_u64()
-        pos += 2
-        let vbytes = transport.slice_checked(payload, pos, vlen)?
-        pos += vlen
-        let k = std.bytes.Bytes.from_vec(move kbytes).into_str() catch {
-            _ => fail .InvalidHeader,
-        }
-        let v = std.bytes.Bytes.from_vec(move vbytes).into_str() catch {
-            _ => fail .InvalidHeader,
-        }
-        map.insert(move k, move v)
-        i += 1
-    }
-    if pos != payload.len() { fail .InvalidHeader }
-    FeatureConfig { map: map }
-}
-
-pub fn FeatureConfig.len(c: FeatureConfig) -> u64 { c.map.len() }
-
-pub fn FeatureConfig.get(c: FeatureConfig, key: str) -> Option<str> {
-    c.map.get_cloned_str(key)
 }

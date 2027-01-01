@@ -3,7 +3,9 @@
 > **Status:** Zielarchitektur & Entwicklungsplan (Phase A in **Blood**, Phase B Portierung auf **QNX 6.5 x86**).
 > Grundlage sind die unveränderten Recherche-Dateien unter `docs/research/perplexity_alpina_b3_nbt_xiaomi/` sowie der vom Nutzer bereitgestellte Screenshot [`docs/evidence/xiaomi_carwith_settings.jpg`](evidence/xiaomi_carwith_settings.jpg).
 
-## 1. Systemübersicht & 2-Phasen-Strategie
+## 1. Zielbild und Stand der beiden Phasen
+
+Das Diagramm zeigt den geplanten Endzustand. Auf dem Host bleiben Simulator, Transporttests und TCP-Probe getrennt. [Prüfanleitung](../tests/README.md).
 
 Das Projekt verfolgt bewusst einen **Host-First-Ansatz in zwei klar getrennten Phasen**, um Protokolle und Zustandsmaschinen frühzeitig sicher und reproduzierbar zu verifizieren, bevor irgendeine Software auf die reale BMW-Headunit gelangt.
 
@@ -38,7 +40,7 @@ Das Projekt verfolgt bewusst einen **Host-First-Ansatz in zwei klar getrennten P
 
 ### Warum zwei Phasen?
 - **Blood** (`anomalyco/blood`, aktuell early pre-alpha) bietet schnelle inkrementelle Checks (`blood check`), *Typed Effects* (sauber austauschbare HAL-Services für Tests), Property-Testing und Model Checking (`pkg/verify`). Es adressiert derzeit Linux, macOS, Windows und WebAssembly – besitzt aber **noch kein Target für QNX 6.5 (32-bit x86)**.
-- Durch **Phase A in Blood** entstehen zunächst eine klar spezifizierte, testbare und formal geprüfte Referenzimplementierung sowie ein Desktop-Simulator (`nbt_sim`), an dem das echte Xiaomi 18 Pro Max (China-ROM) direkt getestet werden kann.
+- In **Phase A** prüfen wir die Session mit `pkg/verify`. `nbt_sim` verwendet lokale Zeitgeber und simulierte Medien. Die Protokolltests verwenden separate HAL-Fakes. Für das echte Xiaomi 18 Pro Max gibt es eine eigenständige C++98-Probe am Laptop.
 - In **Phase B („BMW-Sprache“)** werden die stabilen Protokoll-Module und Zustandsmaschinen auf die reale NBT-Plattform (**C/C++ für QNX 6.5 x86**) portiert und in die BMW-Systemschichten (Display, Audio, Mikrofon, iDrive-Controller, ENET-SSH-Installer) eingebunden – unter Nutzung der Erkenntnisse aus `valinet/nbt-aacp` und `JayJay3071/nbt-android-auto`.
 
 ## 2. Transport-Layer: Bluetooth vs. WLAN vs. USB (technische Fakten)
@@ -105,16 +107,19 @@ Separat (Laptop-/Companion-Werkzeug):
 | Paket (`packages/`) | Verantwortung | Priorität |
 | --- | --- | --- |
 | `core` | Gemeinsame Domänentypen (`VideoFrame`, `AudioPcm`, `InputEvent`, `SessionState`, `ProtocolId`), HAL-Service-Interfaces (`Display`, `AudioOut`, `MicIn`, `InputSource`, `Transport`, `Clock`, `Log`) und zentrale Session-Zustandsmaschine. | Fundament |
-| `idrive_hmi` | Übersetzung der BMW iDrive 4 Controller- und Lenkradtasten (Drehen, Drücken, Kippen, `BACK` lang, `MENU`, `MEDIA`, `TEL`, `NAV`) sowie strikte Prioritätslogik für PDC / Rückfahrkamera. | Fundament |
-| `transport` | Abstrakte Transport-Kanäle für USB (AOA/ADB/iAP2) sowie drahtloses BLE/BT-Discovery mit Handover auf Wi-Fi TCP/UDP. | Fundament |
-| `nbt_sim` | Desktop-/Host-Simulator mit 1280×480 NBT-Fenster, virtuellem iDrive-Controller (Tastatur/Maus), Audio-Ausgabe und Replay-Logs. | Fundament |
-| `proto_carwith` | **Xiaomi CarWith Empfänger** – Untermodul **1A: Baidu CarLife** (USB/TCP, direkt durch Screenshot belegt) und Untermodul **1B: ICCOA CarLink** (BLE/BT Discovery + Wi-Fi Streaming). | **Prio 1** |
-| `proto_android_auto` | Android Auto Protocol (AAP) Empfänger inkl. Kanal-Multiplexing (Video/Audio/Input/Sensor) für USB und Wireless Handover. | Prio 2 |
-| `proto_carplay` | Apple CarPlay Empfänger (iAP2 + AirPlay/CarPlay) inklusive klarer Dokumentation der Authentifizierungs-/MFi-Anforderungen. | Prio 3 |
-| `deployer` | Sicherheitsorientiertes Laptop-/Companion-Tool für ENET/OBD2: ausschließlich lesende Fahrzeug-/Headunit-Prüfung (`HU_NBT`/`NEXT`, Softwarestand, WLAN-Hardware), verpflichtendes Backup-Manifest und Rollback-Prüfung. | Begleitend |
+| `idrive_hmi` | iDrive 4, Lenkrad, dreimal MEDIA und Favoriten. OEM-Signale verdrängen konkurrierende Tasten im selben Eingabezyklus. | Fundament |
+| `transport` | Mehrkanal-TCP auf Loopback, begrenzte Empfangs- und Sendepuffer, BLE- und WLAN-Testadapter. | Fundament |
+| `nbt_sim` | Desktop-Simulator mit 1280×480, virtuellem Controller, stummem Audiozähler und reproduzierbaren Replay-Logs. | Fundament |
+| `proto_carwith` | CarLife-Kanaldecoder und Protobuf-Handshake. Separates synthetisches ICCOA-Modell für Discovery und Handover. | Prio 1 |
+| `proto_android_auto` | Platzhalter für AAP. | Zurückgestellt |
+| `proto_carplay` | Platzhalter für einen autorisierten CarPlay-Pfad. | Zurückgestellt |
+| `deployer` | Lesende Prüfung und simulierte Schreibvorgänge mit Backup, Freigabe und Rücksicherung. | Begleitend |
 
-### Zielplattform-Verzeichnis (`targets/`)
-- `targets/nbt_qnx65_x86/`: Platzhalter für Phase B (QNX 6.5 x86 C/C++ Runtime, QNX Screen/Graphics, `io-audio`, BMW HMI-Anbindung, USB/WLAN/BT-Treiber und ENET-SSH-Packaging).
+### Zuständigkeit für Bild und Ton
+
+Nur die lokale `core.Session` darf `Streaming` freigeben. Ein OEM-Ereignis widerruft einen laufenden Startwunsch. Ein späterer Handshake-Abschluss oder ein Telefonwunsch kann ihn nicht erneuern. Beim Wechsel zu BMW schaltet die HAL zuerst das Bild, dann den Ton um. Danach erst folgen Netzwerkbenachrichtigungen. Ein echter Adapter muss auch bereits eingereihte Bilder verwerfen und Sensorereignisse unabhängig von blockierender Verbindungsarbeit zustellen.
+
+Der [C++98-Kern](../targets/nbt_qnx65_x86/README.md) prüft zusätzlich die Freigabe durch den Kamerastatus und die A2I-Quelle. Der HAL-Stub simuliert diese Meldungen. Für QNX 6.5 fehlen der SDK-Nachweis und die Anbindung an BMW-WAL, MOST, A2I, USB und WLAN.
 
 ## 4. Sicherheits- und Nicht-Umgehungs-Leitplanken
 

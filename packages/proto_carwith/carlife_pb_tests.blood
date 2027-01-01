@@ -51,3 +51,64 @@ test "carlife 4.0 protobuf decoder rejects truncated varints, bad lengths, and i
     // Truncated length-delimited field in DeviceInfo.
     assert (try pb_decode_device_info([0x22, 0x10, 0x41, 0x42])).err() == .Some(.TruncatedFrame)
 }
+
+test "canonical protobuf and real command and touch vectors match the C++ probe" {
+    assert pb_version_matched([8,1,16,4])?
+    assert !pb_version_matched([8,2])?
+    assert (try pb_version_matched([8,4,16,1])).err() == .Some(.InvalidHeader)
+    assert (try pb_version_matched([8,1,8,2])).err() == .Some(.InvalidHeader)
+    assert (try pb_version_matched([16,4])).err() == .Some(.TruncatedFrame)
+    assert pb_encode_feature_map([("DISABLE_RESOLUTION_OPTION", 1)])? == [
+        8,1,18,29,10,25,68,73,83,65,66,76,69,95,82,69,83,79,76,85,84,73,79,78,95,79,80,84,73,79,78,16,1,
+    ]
+    let point = TouchPoint { x: 680, y: 240 }
+    assert encode_input_frame(.TouchClick(point))? == .Some([
+        0,6,0,0,0,6,128,2,8,168,5,16,240,1,
+        0,6,0,0,0,6,128,3,8,168,5,16,240,1,
+    ])
+    assert encode_input_frame(.HardKey(6))? == .Some([0,2,0,0,0,6,128,8,8,6])
+    assert (try pb_decode_touch_point([8,128,10,16,0])).err() == .Some(.InvalidHeader)
+    assert (try pb_decode_touch_point([8,0,16,224,3])).err() == .Some(.InvalidHeader)
+    assert pb_decode_audio_format([8,196,216,2,16,12,24,2])? == AudioConfig { sample_rate_hz: 44100, channels: 2 }
+    assert (try pb_decode_audio_format([8,196,216,2,16,12,24,8])).err() == .Some(.InvalidHeader)
+}
+
+test "protobuf rejects ambiguous fields and overflow and skips only bounded extensions" {
+    let largest: Vec<u8> = [255,255,255,255,255,255,255,255,255,1]
+    let (value, pos) = pb_decode_varint(largest, 0)?
+    assert value == std.u64.MAX && pos == 10
+    largest[9] = 2
+    assert (try pb_decode_varint(largest, 0)).err() == .Some(.InvalidHeader)
+    assert (try pb_decode_varint([128,0], 0)).err() == .Some(.InvalidHeader)
+    assert (try pb_decode_varint([], std.u64.MAX)).err() == .Some(.TruncatedFrame)
+    assert pb_decode_hard_key([8,6,17,0,0,0,0,0,0,0,0,26,2,8,0,37,1,2,3,4,40,0])? == 6
+    assert (try pb_decode_hard_key([8,6,17,1])).err() == .Some(.TruncatedFrame)
+    assert (try pb_decode_hard_key([8,6,29,1])).err() == .Some(.TruncatedFrame)
+    assert (try pb_decode_hard_key([8,6,18,255,255,255,255,255,255,255,255,255,1])).err() == .Some(.TruncatedFrame)
+    assert (try pb_decode_hard_key([8,6,8,6])).err() == .Some(.InvalidHeader)
+    assert (try pb_decode_hard_key([8,128,128,128,128,16])).err() == .Some(.InvalidHeader)
+    assert (try pb_decode_hard_key([8,6,128,128,128,128,16,0])).err() == .Some(.InvalidHeader)
+    let illegal: [u8; 5] = [0,19,20,22,23]
+    for wire in illegal {
+        assert (try pb_decode_hard_key([8,6,wire])).err() == .Some(.InvalidHeader)
+    }
+    let many: Vec<u8> = [8,6]
+    for _ in 0..128 { many.push_bytes([16,0]) }
+    assert (try pb_decode_hard_key(many)).err() == .Some(.FrameTooLarge)
+    assert (try pb_decode_device_info([34,1,255])).err() == .Some(.InvalidHeader)
+    assert (try pb_decode_device_info([34,1,32])).err() == .Some(.InvalidHeader)
+    assert (try pb_decode_device_info([34,1,65,34,1,66])).err() == .Some(.InvalidHeader)
+}
+
+test "untrusted feature counts and entries are strictly validated" {
+    let key = pb_test_sip_key()
+    assert (try PbFeatureMap.decode([8,65], key)).err() == .Some(.FrameTooLarge)
+    assert (try PbFeatureMap.decode([8,1], key)).err() == .Some(.InvalidHeader)
+    assert (try PbFeatureMap.decode([8,0,8,0], key)).err() == .Some(.InvalidHeader)
+    assert (try PbFeatureMap.decode([8,1,18,5,10,1,65,16], key)).err() == .Some(.TruncatedFrame)
+    let duplicate: Vec<u8> = [8,2,18,5,10,1,65,16,1,18,5,10,1,65,16,2]
+    assert (try PbFeatureMap.decode(duplicate, key)).err() == .Some(.InvalidHeader)
+    assert (try pb_encode_feature_map([("X",1),("X",1)])).err() == .Some(.InvalidHeader)
+    assert (try pb_encode_feature_map([(" ",1)])).err() == .Some(.InvalidHeader)
+    assert (try pb_encode_feature_map([("X",2147483648)])).err() == .Some(.InvalidHeader)
+}

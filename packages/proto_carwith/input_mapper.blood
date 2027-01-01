@@ -20,8 +20,8 @@ pub const KEY_UP: u32 = 23             // HARD_KEY_SELECTOR_UP
 pub const KEY_DOWN: u32 = 24           // HARD_KEY_SELECTOR_DOWN
 pub const KEY_MEDIA: u32 = 31          // HARD_KEY_MEDIA_START
 pub const KEY_VOICE: u32 = 33          // HARD_KEY_VR_START
-pub const KEY_TELEPHONE: u32 = 34      // Extended / unverified placeholder
-pub const KEY_NAVIGATION: u32 = 35     // Extended / unverified placeholder
+pub const KEY_TELEPHONE: u32 = 29      // Baidu KEYCODE_TEL
+pub const KEY_NAVIGATION: u32 = 11     // Baidu KEYCODE_NAVI
 
 /// Virtual touch cursor clamped strictly inside `0..1280 x 0..480`.
 @derive(Copy, Eq, Show)
@@ -37,10 +37,10 @@ pub fn Cursor.new(step: u16) -> Cursor {
 }
 
 pub fn Cursor.move_by(mut c: Cursor, dx: i32, dy: i32) {
-    let max_x = (NBT_WIDTH - 1).to_i32()
-    let max_y = (NBT_HEIGHT - 1).to_i32()
-    let nx = c.x.to_i32() + dx
-    let ny = c.y.to_i32() + dy
+    let max_x = (NBT_WIDTH - 1).to_i64()
+    let max_y = (NBT_HEIGHT - 1).to_i64()
+    let nx = c.x.to_i64() + dx.to_i64()
+    let ny = c.y.to_i64() + dy.to_i64()
     let cx = if nx < 0 { 0 } else if nx > max_x { max_x } else { nx }
     let cy = if ny < 0 { 0 } else if ny > max_y { max_y } else { ny }
     c.x = cx.to_u16()
@@ -106,10 +106,17 @@ pub fn map_key(key: idrive_hmi.Key, mode: InputMode, mut cursor: Cursor) -> CarL
     }
 }
 
+/// A tap is a DOWN/UP pair on the same ordered touch stream.
 pub fn encode_input_frame(input: CarLifeInput) -> Option<Vec<u8>> fails { transport.TransportError } {
     match input {
-        .HardKey(code) => .Some(encode_ctrl(.CarHardKey, encode_hard_key(code))?),
-        .TouchClick(pt) => .Some(encode_ctrl(.TouchSingleClick, encode_touch_click(pt))?),
+        .HardKey(code) => .Some(encode_ctrl(.CarHardKey, pb_encode_hard_key(code))?),
+        .TouchClick(pt) => {
+            if pt.x >= NBT_WIDTH || pt.y >= NBT_HEIGHT { fail .InvalidHeader }
+            let point = pb_encode_touch_point(pt)
+            let bytes = encode_ctrl(.TouchDown, point)?
+            bytes.push_bytes(encode_ctrl(.TouchUp, point)?)
+            .Some(bytes)
+        },
         .CursorMoved(_) => .None,
     }
 }

@@ -9,14 +9,13 @@
 namespace alpina {
 namespace carlife_client {
 
+const uint32_t MAX_PROBE_TIMEOUT_MS = 120000;
+
+// Two sockets only. This probe does not open an audio, mic or input channel.
 struct CarLifeProbeConfig {
     std::string host;
     uint16_t cmd_port;
     uint16_t video_port;
-    uint16_t media_port;
-    uint16_t tts_port;
-    uint16_t voice_port;
-    uint16_t touch_port;
     uint32_t timeout_ms;
     uint16_t width;
     uint16_t height;
@@ -27,10 +26,6 @@ struct CarLifeProbeConfig {
         : host("127.0.0.1"),
           cmd_port(carwith::CARLIFE_PORT_CMD),
           video_port(carwith::CARLIFE_PORT_VIDEO),
-          media_port(carwith::CARLIFE_PORT_MEDIA_AUDIO),
-          tts_port(carwith::CARLIFE_PORT_TTS_AUDIO),
-          voice_port(carwith::CARLIFE_PORT_VOICE),
-          touch_port(carwith::CARLIFE_PORT_INPUT),
           timeout_ms(5000),
           width(carwith::NBT_WIDTH),
           height(carwith::NBT_HEIGHT),
@@ -56,7 +51,7 @@ struct CarLifeProbeReport {
           video_frames_received(0) {}
 };
 
-/// POSIX TCP CarLife 4.0 handshake probe (works on Linux via `adb forward` and QNX 6.5 `-lsocket`).
+/// Diagnostic handshake and first IDR header only. QNX/phone integration requires hardware validation.
 /// Note: intentionally performs protocol framing/negotiation without bypassing phone encryption/auth.
 bool run_carlife_probe(const CarLifeProbeConfig& cfg, CarLifeProbeReport& out_report, std::string& out_error);
 

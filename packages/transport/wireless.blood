@@ -76,6 +76,13 @@ pub fn WifiHandover.validate(h: WifiHandover) fails { WirelessError } {
     if ssid_len == 0 || ssid_len > 32 { fail .InvalidHandover }
     let pass_len = std.bytes.of_str(h.passphrase).len()
     if pass_len < 8 || pass_len > 63 { fail .InvalidHandover }
+    for b in std.bytes.of_str(h.ssid) {
+        if b < 32 || b == 127 { fail .InvalidHandover }
+    }
+    for b in std.bytes.of_str(h.passphrase) {
+        if b < 32 || b > 126 { fail .InvalidHandover }
+    }
+    if h.media_ports.len() >= MAX_LANES.to_u64() { fail .InvalidHandover }
     if !h.ip.is_valid_unicast() { fail .InvalidHandover }
     if h.control_port == 0 { fail .InvalidHandover }
 
@@ -174,6 +181,7 @@ pub layer MockWireless: BleDiscovery, WifiAp, MockWirelessControl {
     fn stop_advertising() {
         state.with(|mut s| {
             s.advertising = false
+            s.queue.clear()
         })
     }
 
@@ -192,6 +200,7 @@ pub layer MockWireless: BleDiscovery, WifiAp, MockWirelessControl {
     fn deactivate() {
         state.with(|mut s| {
             s.wifi_on = false
+            s.last_hw = .None
         })
     }
 

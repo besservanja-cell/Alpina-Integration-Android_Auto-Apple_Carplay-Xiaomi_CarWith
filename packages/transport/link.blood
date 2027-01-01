@@ -52,300 +52,218 @@ pub enum ReadResult {
 /// Multi-lane byte-stream transport used by protocol receivers.
 pub service Link {
     fn open(mode: Mode, lanes: u8) fails { TransportError }
+    /// Only a locally approved endpoint may be used for a wireless handover.
+    fn open_wifi(ip: Ipv4Addr, port: u16) fails { TransportError }
+    /// True if a nonblocking write is still buffered by this layer.
+    fn has_pending_write() -> bool
     fn read() -> ReadResult fails { TransportError }
     fn write(route: Route, data: [u8]) fails { TransportError }
     fn close()
 }
 
-const MAX_READ_CHUNK: u64 = 65536
+pub const MAX_READ_CHUNK: u64 = 65536
+pub const MAX_LANES: u8 = 8
+pub const MAX_PENDING_WRITE: u64 = 2000012
+
+priv struct PendingWrite {
+    priv bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv sent: u64 = 0
+}
 
 priv linear struct TcpState {
     priv open: bool = false
     priv cursor: u64 = 0
     priv eof_seen: bool = false
     priv fds: Vec<std.os.Fd> = []
-}
-
-priv fn close_vec_fds(move fds: Vec<std.os.Fd>) needs { std.sys.Net } {
-    fds.drain_with(|move fd| { std.sys.Net.close_quiet(move fd) })
+    priv pending: Vec<PendingWrite> = []
 }
 
 priv fn close_all_fds(mut state: TcpState) needs { std.sys.Net } {
-    let fds: Vec<std.os.Fd> = Vec.new_linear<std.os.Fd>()
     while !state.fds.is_empty() {
         let fd = state.fds.pop_linear() catch { std.NotFound => break }
-        fds.push_linear(move fd)
+        std.sys.Net.close_quiet(move fd)
     }
+    state.pending.clear()
     state.open = false
     state.cursor = 0
     state.eof_seen = false
-    fds.drain_with(|move fd| { std.sys.Net.close_quiet(move fd) })
-}
-
-priv fn close_owned_state(move state: TcpState) needs { std.sys.Net } {
-    let TcpState { open: _, cursor: _, eof_seen: _, fds } = move state
-    fds.drain_with(|move fd| { std.sys.Net.close_quiet(move fd) })
 }
 
 priv fn release_tcp(move state: std.sync.Shared<std.sync.Mutex<TcpState>>) needs { std.sys.Net } {
     std.sync.Shared.release_mutex_with(move state, |move st| {
-        close_owned_state(move st)
+        let TcpState { open: _, cursor: _, eof_seen: _, fds, pending: _ } = move st
+        fds.drain_with(|move fd| { std.sys.Net.close_quiet(move fd) })
     })
 }
 
-priv fn validate_tcp_ports(ports: [u16], lanes: u8) -> bool {
-    if lanes == 0 || lanes.to_u64() != ports.len() { return false }
-    let i: u64 = 0
-    while i < ports.len() {
-        if ports[i] == 0 { return false }
-        let j: u64 = i + 1
-        while j < ports.len() {
-            if ports[i] == ports[j] { return false }
-            j += 1
-        }
-        i += 1
+priv fn tcp_open(mut s: TcpState, ports: [u16], lanes: u8)
+    needs { std.sys.Net } fails { TransportError } {
+    if s.open { fail .Busy }
+    if lanes == 0 || lanes > MAX_LANES || ports.len() != lanes.to_u64() { fail .BadConfig }
+    for i in 0..ports.len() {
+        if ports[i] == 0 { fail .BadConfig }
+        for j in 0..i { if ports[i] == ports[j] { fail .BadConfig } }
     }
-    true
+    // Only preconfigured host forwards. Never treat handover bytes as a dial target.
+    let timeout = std.os.Timespec { sec: 0, nsec: 100000000 }
+    for port in ports {
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(timeout)) catch {
+            _ => {
+                close_all_fds(mut s)
+                fail .LinkLost
+            },
+        }
+        std.sys.Net.set_nonblocking(fd, true) catch {
+            _ => {
+                std.sys.Net.close_quiet(move fd)
+                close_all_fds(mut s)
+                fail .LinkLost
+            },
+        }
+        s.fds.push_linear(move fd)
+        s.pending.push(PendingWrite {})
+    }
+    s.open = true
 }
 
-priv fn drain_send(fd: view std.os.Fd, data: [u8]) needs { std.sys.Net } fails { TransportError } {
-    if data.is_empty() { return }
-    let tx = std.bytes.Bytes.new()
-    tx.push_bytes(data)
-    let sent: u64 = 0
-    let total = tx.len()
-    while sent < total {
-        let step = std.sys.Net.send_from(fd, tx, sent) catch {
-            _ => fail .LinkLost,
+/// Retain the unsent tail after EAGAIN or a burst of short writes. Retrying
+/// the whole frame would corrupt the stream. Never busy-wait for a peer.
+priv fn flush(fd: view std.os.Fd, mut tx: PendingWrite) needs { std.sys.Net } fails { TransportError } {
+    for _ in 0..16 {
+        if tx.sent == tx.bytes.len() {
+            tx.bytes.clear()
+            tx.sent = 0
+            return
         }
-        if step == 0 { fail .LinkLost }
-        sent += step
+        let step = std.sys.Net.send_from(fd, tx.bytes, tx.sent) catch {
+            err => {
+                if err.kind == .WouldBlock { return }
+                fail .LinkLost
+            },
+        }
+        if step == 0 || step > tx.bytes.len() - tx.sent { fail .LinkLost }
+        tx.sent += step
     }
 }
 
-/// Multi-lane localhost TCP transport (for USB/ADB port forwarding and host benching).
-/// Owns all open sockets and guarantees cleanup on close or scope exit.
+priv fn has_pending(s: TcpState) -> bool {
+    for write in s.pending {
+        if write.sent != write.bytes.len() { return true }
+    }
+    false
+}
+
+priv fn tcp_write(mut s: TcpState, route: Route, data: [u8])
+    needs { std.sys.Net } fails { TransportError } {
+    if !s.open || s.eof_seen { fail .Closed }
+    let .Tcp(lane) = route else { fail .WrongRoute }
+    if lane == 0 || lane.to_u64() > s.fds.len() { fail .UnknownLane }
+    let i = lane.to_u64() - 1
+    let used = s.pending[i].bytes.len() - s.pending[i].sent
+    if data.len() > MAX_PENDING_WRITE - used { fail .FrameTooLarge }
+    if s.pending[i].sent != 0 {
+        let n = s.pending[i].sent
+        s.pending[i].bytes.consume(n)
+        s.pending[i].sent = 0
+    }
+    s.pending[i].bytes.push_bytes(data)
+    flush(s.fds[i], mut s.pending[i])?
+}
+
+priv fn tcp_read(mut s: TcpState) -> ReadResult needs { std.sys.Net } fails { TransportError } {
+    if !s.open { fail .Closed }
+    if s.eof_seen { return .Eof }
+    let count = s.fds.len()
+    for i in 0..count {
+        if s.pending[i].bytes.len() != 0 { flush(s.fds[i], mut s.pending[i])? }
+    }
+    for offset in 0..count {
+        let i = (s.cursor + offset) % count
+        // Nonblocking recv is authoritative for data, EOF and WouldBlock.
+        let buf = std.bytes.Bytes.new()
+        let n = std.sys.Net.recv_upto(s.fds[i], mut buf, MAX_READ_CHUNK) catch {
+            err => {
+                if err.kind == .WouldBlock { continue }
+                fail .LinkLost
+            },
+        }
+        s.cursor = (i + 1) % count
+        if n == 0 {
+            s.eof_seen = true
+            return .Eof
+        }
+        return .Data(Chunk { route: .Tcp((i + 1).to_u8()), bytes: buf.into_vec() })
+    }
+    .Pending
+}
+
+/// Multichannel host transport for USB/ADB forwards.
 pub layer ForwardedTcp(ports: Vec<u16>): Link needs { std.sys.Net } {
     let state: std.sync.Shared<std.sync.Mutex<TcpState>> = std.sync.Shared.new_mutex(TcpState {})
     defer release_tcp(move state)
 
     fn open(mode: Mode, lanes: u8) fails { TransportError } {
-        if mode != .ForwardedTcp || !validate_tcp_ports(ports, lanes) {
-            fail .BadConfig
-        }
-        let already_open = state.with_mutex(|mut s| s.open)
-        if already_open { fail .Busy }
+        if mode != .ForwardedTcp { fail .BadConfig }
+        state.with_mutex(|mut s| { tcp_open(mut s, ports, lanes)? })
+    }
 
-        let opened: Vec<std.os.Fd> = Vec.new_linear<std.os.Fd>()
-        let i: u64 = 0
-        while i < ports.len() {
-            let addr = std.sys.SocketAddr.localhost(ports[i])
-            let fd = std.sys.Net.connect(addr, .None) catch {
-                _ => {
-                    close_vec_fds(move opened)
-                    fail .LinkLost
-                },
-            }
-            std.sys.Net.set_nonblocking(fd, true) catch {
-                _ => {
-                    std.sys.Net.close_quiet(move fd)
-                    close_vec_fds(move opened)
-                    fail .LinkLost
-                },
-            }
-            opened.push_linear(move fd)
-            i += 1
-        }
+    fn open_wifi(_ip: Ipv4Addr, _port: u16) fails { TransportError } {
+        fail .WrongRoute
+    }
 
-        state.with_mutex(|mut s| {
-            close_all_fds(mut s)
-            opened.drain_with(|move fd| {
-                s.fds.push_linear(move fd)
-            })
-            s.open = true
-            s.cursor = 0
-            s.eof_seen = false
-        })
+    fn has_pending_write() -> bool {
+        state.with_mutex(|mut s| has_pending(s))
     }
 
     fn read() -> ReadResult fails { TransportError } {
-        state.with_mutex(|mut s| {
-            if !s.open { fail .Closed }
-            if s.eof_seen { return .Eof }
-            let count = s.fds.len()
-            if count == 0 { fail .Closed }
-
-            let checked: u64 = 0
-            while checked < count {
-                let idx = (s.cursor + checked) % count
-                let avail = std.sys.Net.readable(s.fds[idx]) catch {
-                    _ => fail .LinkLost,
-                }
-                let buf = std.bytes.Bytes.new()
-                if avail > 0 {
-                    let n = std.sys.Net.recv_upto(s.fds[idx], mut buf, MAX_READ_CHUNK) catch {
-                        _ => fail .LinkLost,
-                    }
-                    s.cursor = (idx + 1) % count
-                    if n == 0 {
-                        s.eof_seen = true
-                        return .Eof
-                    }
-                    let lane: u8 = (idx + 1).to_u8()
-                    return .Data(Chunk { route: .Tcp(lane), bytes: buf.into_vec() })
-                }
-                // Check for clean peer EOF even when readable() reports 0.
-                let probe = std.sys.Net.recv_upto(s.fds[idx], mut buf, MAX_READ_CHUNK) catch {
-                    err => {
-                        if err.kind == .WouldBlock {
-                            checked += 1
-                            continue
-                        }
-                        fail .LinkLost
-                    },
-                }
-                s.cursor = (idx + 1) % count
-                if probe == 0 {
-                    s.eof_seen = true
-                    return .Eof
-                }
-                let lane: u8 = (idx + 1).to_u8()
-                return .Data(Chunk { route: .Tcp(lane), bytes: buf.into_vec() })
-            }
-            .Pending
-        })
+        state.with_mutex(|mut s| tcp_read(mut s)?)
     }
 
     fn write(route: Route, data: [u8]) fails { TransportError } {
-        state.with_mutex(|mut s| {
-            if !s.open { fail .Closed }
-            let .Tcp(lane) = route else { fail .WrongRoute }
-            if lane == 0 || lane.to_u64() > s.fds.len() { fail .UnknownLane }
-            let idx = lane.to_u64() - 1
-            drain_send(s.fds[idx], data)?
-        })
+        state.with_mutex(|mut s| { tcp_write(mut s, route, data)? })
     }
 
     fn close() {
-        state.with_mutex(|mut s| {
-            close_all_fds(mut s)
-        })
+        state.with_mutex(|mut s| { close_all_fds(mut s) })
     }
 }
 
-/// Multi-lane TCP transport for wireless Wi-Fi Direct / AP streaming sessions.
-/// Reuses the same non-blocking socket state and cleanup guarantees as `ForwardedTcp`,
-/// while strictly requiring `Mode.WifiTcp`.
+/// Wireless bench transport. Only local, preconfigured TCP endpoints are accepted.
 pub layer WifiTcp(ports: Vec<u16>): Link needs { std.sys.Net } {
     let state: std.sync.Shared<std.sync.Mutex<TcpState>> = std.sync.Shared.new_mutex(TcpState {})
     defer release_tcp(move state)
 
     fn open(mode: Mode, lanes: u8) fails { TransportError } {
-        if mode != .WifiTcp || !validate_tcp_ports(ports, lanes) {
-            fail .BadConfig
-        }
-        let already_open = state.with_mutex(|mut s| s.open)
-        if already_open { fail .Busy }
+        if mode != .WifiTcp { fail .BadConfig }
+        state.with_mutex(|mut s| { tcp_open(mut s, ports, lanes)? })
+    }
 
-        let opened: Vec<std.os.Fd> = Vec.new_linear<std.os.Fd>()
-        let i: u64 = 0
-        while i < ports.len() {
-            let addr = std.sys.SocketAddr.localhost(ports[i])
-            let fd = std.sys.Net.connect(addr, .None) catch {
-                _ => {
-                    close_vec_fds(move opened)
-                    fail .LinkLost
-                },
-            }
-            std.sys.Net.set_nonblocking(fd, true) catch {
-                _ => {
-                    std.sys.Net.close_quiet(move fd)
-                    close_vec_fds(move opened)
-                    fail .LinkLost
-                },
-            }
-            opened.push_linear(move fd)
-            i += 1
-        }
+    fn open_wifi(ip: Ipv4Addr, port: u16) fails { TransportError } {
+        if ip != Ipv4Addr.localhost() || ports.len() != 1 || ports[0] != port { fail .BadConfig }
+        state.with_mutex(|mut s| { tcp_open(mut s, ports, 1)? })
+    }
 
-        state.with_mutex(|mut s| {
-            close_all_fds(mut s)
-            opened.drain_with(|move fd| {
-                s.fds.push_linear(move fd)
-            })
-            s.open = true
-            s.cursor = 0
-            s.eof_seen = false
-        })
+    fn has_pending_write() -> bool {
+        state.with_mutex(|mut s| has_pending(s))
     }
 
     fn read() -> ReadResult fails { TransportError } {
-        state.with_mutex(|mut s| {
-            if !s.open { fail .Closed }
-            if s.eof_seen { return .Eof }
-            let count = s.fds.len()
-            if count == 0 { fail .Closed }
-
-            let checked: u64 = 0
-            while checked < count {
-                let idx = (s.cursor + checked) % count
-                let avail = std.sys.Net.readable(s.fds[idx]) catch {
-                    _ => fail .LinkLost,
-                }
-                let buf = std.bytes.Bytes.new()
-                if avail > 0 {
-                    let n = std.sys.Net.recv_upto(s.fds[idx], mut buf, MAX_READ_CHUNK) catch {
-                        _ => fail .LinkLost,
-                    }
-                    s.cursor = (idx + 1) % count
-                    if n == 0 {
-                        s.eof_seen = true
-                        return .Eof
-                    }
-                    let lane: u8 = (idx + 1).to_u8()
-                    return .Data(Chunk { route: .Tcp(lane), bytes: buf.into_vec() })
-                }
-                let probe = std.sys.Net.recv_upto(s.fds[idx], mut buf, MAX_READ_CHUNK) catch {
-                    err => {
-                        if err.kind == .WouldBlock {
-                            checked += 1
-                            continue
-                        }
-                        fail .LinkLost
-                    },
-                }
-                s.cursor = (idx + 1) % count
-                if probe == 0 {
-                    s.eof_seen = true
-                    return .Eof
-                }
-                let lane: u8 = (idx + 1).to_u8()
-                return .Data(Chunk { route: .Tcp(lane), bytes: buf.into_vec() })
-            }
-            .Pending
-        })
+        state.with_mutex(|mut s| tcp_read(mut s)?)
     }
 
     fn write(route: Route, data: [u8]) fails { TransportError } {
-        state.with_mutex(|mut s| {
-            if !s.open { fail .Closed }
-            let .Tcp(lane) = route else { fail .WrongRoute }
-            if lane == 0 || lane.to_u64() > s.fds.len() { fail .UnknownLane }
-            let idx = lane.to_u64() - 1
-            drain_send(s.fds[idx], data)?
-        })
+        state.with_mutex(|mut s| { tcp_write(mut s, route, data)? })
     }
 
     fn close() {
-        state.with_mutex(|mut s| {
-            close_all_fds(mut s)
-        })
+        state.with_mutex(|mut s| { close_all_fds(mut s) })
     }
 }
 
 /// Deterministic in-memory mock transport for pure protocol tests.
 pub struct MemoryHarness {
     pub open: bool = false
+    priv eof_seen: bool = false
     pub mode: Mode = .Usb
     pub lanes: u8 = 0
     pub inbound: Vec<ReadResult> = []
@@ -359,18 +277,20 @@ pub fn MemoryHarness.new() -> MemoryHarness {
 }
 
 pub fn MemoryHarness.push_chunk(mut h: MemoryHarness, route: Route, move data: Vec<u8>) {
+    if h.inbound.len() >= 256 || data.len() > MAX_READ_CHUNK {
+        h.next_read_err = .Some(.FrameTooLarge)
+        return
+    }
     h.inbound.push(.Data(Chunk { route: route, bytes: data }))
 }
 
 pub fn MemoryHarness.push_eof(mut h: MemoryHarness) {
-    h.inbound.push(.Eof)
+    if h.inbound.len() < 256 { h.inbound.push(.Eof) }
+    else { h.next_read_err = .Some(.FrameTooLarge) }
 }
 
 pub fn MemoryHarness.drain_outbound(mut h: MemoryHarness) -> Vec<Chunk> {
-    let out: Vec<Chunk> = Vec.with_capacity<Chunk>(h.outbound.len())
-    out.append_cloned(h.outbound)
-    h.outbound.clear()
-    out
+    std.mem.replace(mut h.outbound, [])
 }
 
 pub service MemoryControl {
@@ -386,7 +306,7 @@ pub layer MemoryLink: Link, MemoryControl {
     let state: std.sync.Mutex<MemoryHarness> = std.sync.Mutex.new(MemoryHarness.new())
 
     fn open(mode: Mode, lanes: u8) fails { TransportError } {
-        if lanes == 0 { fail .BadConfig }
+        if lanes == 0 || lanes > MAX_LANES { fail .BadConfig }
         state.with(|mut s| {
             if s.open { fail .Busy }
             s.open = true
@@ -395,14 +315,28 @@ pub layer MemoryLink: Link, MemoryControl {
         })
     }
 
+    fn open_wifi(ip: Ipv4Addr, port: u16) fails { TransportError } {
+        if !ip.is_valid_unicast() || port == 0 { fail .BadConfig }
+        state.with(|mut s| {
+            if s.open { fail .Busy }
+            s.open = true
+            s.mode = .WifiTcp
+            s.lanes = 1
+        })
+    }
+
+    fn has_pending_write() -> bool { false }
+
     fn read() -> ReadResult fails { TransportError } {
         state.with(|mut s| {
             if !s.open { fail .Closed }
+            if s.eof_seen { return .Eof }
             if s.next_read_err is .Some(err) {
                 s.next_read_err = .None
                 fail err
             }
             if s.inbound.try_remove(0) is .Some(item) {
+                if item is .Eof { s.eof_seen = true }
                 item
             } else {
                 .Pending
@@ -412,7 +346,7 @@ pub layer MemoryLink: Link, MemoryControl {
 
     fn write(route: Route, data: [u8]) fails { TransportError } {
         state.with(|mut s| {
-            if !s.open { fail .Closed }
+            if !s.open || s.eof_seen { fail .Closed }
             if s.next_write_err is .Some(err) {
                 s.next_write_err = .None
                 fail err
@@ -424,6 +358,7 @@ pub layer MemoryLink: Link, MemoryControl {
                 },
                 _ => { fail .WrongRoute },
             }
+            if s.outbound.len() >= 256 || data.len() > MAX_PENDING_WRITE { fail .FrameTooLarge }
             let copy: Vec<u8> = Vec.with_capacity<u8>(data.len())
             copy.push_bytes(data)
             s.outbound.push(Chunk { route: route, bytes: copy })
@@ -432,8 +367,7 @@ pub layer MemoryLink: Link, MemoryControl {
 
     fn close() {
         state.with(|mut s| {
-            s.open = false
-            s.lanes = 0
+            s = MemoryHarness.new()
         })
     }
 

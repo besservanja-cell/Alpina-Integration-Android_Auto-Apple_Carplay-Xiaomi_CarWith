@@ -38,6 +38,7 @@ pub struct Launcher {
     priv media_press_count: u8 = 0
     priv last_media_ms: u64 = 0
     priv has_last_media: bool = false
+    priv draining: bool = false
 }
 
 pub fn Launcher.new(config: LauncherConfig) -> Launcher {
@@ -52,7 +53,7 @@ pub fn Launcher.reset_media_counter(mut l: Launcher) {
 
 priv fn try_launch(mut session: core.Session) -> LaunchOutcome
     needs { core.Display, core.AudioOut, core.Clock, core.Log } {
-    if session.blocked() || session.state() == .Streaming || session.state() == .Disconnected {
+    if session.blocked() || (session.state() != .Idle && session.state() != .Backgrounded) {
         return .Consumed
     }
     session.dispatch(.Project)
@@ -87,9 +88,12 @@ pub fn Launcher.handle(mut l: Launcher, mut session: core.Session, input: core.I
                     .Some(key) => .ForwardedKey(key),
                     .None => .Consumed,
                 }
-            } else if l.config.media_triple_press {
+            } else if l.config.media_triple_press && l.config.media_press_interval_ms > 0 && !session.blocked()
+                && (session.state() == .Idle || session.state() == .Backgrounded) {
                 let now = core.Clock.monotonic_ms()
-                if l.has_last_media && now >= l.last_media_ms && (now - l.last_media_ms) <= l.config.media_press_interval_ms {
+                // A duplicate timestamp is one physical edge. A clock reset starts a new sequence.
+                if l.has_last_media && now == l.last_media_ms { return .Consumed }
+                if l.has_last_media && now > l.last_media_ms && (now - l.last_media_ms) <= l.config.media_press_interval_ms {
                     l.media_press_count += 1
                 } else {
                     l.media_press_count = 1
@@ -120,7 +124,8 @@ pub fn Launcher.handle(mut l: Launcher, mut session: core.Session, input: core.I
         },
         .FavoriteLong(btn) => {
             l.reset_media_counter()
-            if !is_valid_favorite(btn) { return .Consumed }
+            // Keep the OEM Sportanzeigen shortcut unless explicitly configured as favorite 8.
+            if !is_valid_favorite(btn) || (btn == 8 && l.config.favorite_button != .Some(8)) { return .Consumed }
             if session.state() == .Streaming && l.config.allow_live_rebind_on_long_press {
                 l.config.favorite_button = .Some(btn)
                 .BoundFavorite(btn)
@@ -138,4 +143,38 @@ pub fn Launcher.handle(mut l: Launcher, mut session: core.Session, input: core.I
             }
         },
     }
+}
+
+/// Drain one bounded batch before touching the network. A sensor edge or MENU
+/// suppresses all simultaneous navigation and launch requests. A saturated
+/// input queue is handled conservatively without blocking the HAL event loop.
+pub fn Launcher.poll_batch(mut l: Launcher, mut s: core.Session, mode: Navigation) -> Vec<Key>
+    needs { core.InputSource, core.Display, core.AudioOut, core.Clock, core.Log } {
+    let pending: Vec<core.InputEvent> = []
+    // A previous full batch leaves the age of subsequent keys unknown.
+    // Drop that backlog until a poll explicitly observes an empty queue.
+    let priority = l.draining
+    l.draining = false
+    for i in 0..64 {
+        let .Some(event) = core.InputSource.poll() else { break }
+        match event {
+            .Pdc(_) | .Reverse(_) | .Warning(_) | .Menu => {
+                let _ = l.handle(mut s, event, mode)
+                priority = true
+            },
+            _ => pending.push(event),
+        }
+        if i == 63 {
+            l.draining = true
+            let _ = l.handle(mut s, .Menu, mode)
+            priority = true
+        }
+    }
+    let keys: Vec<Key> = []
+    if !priority {
+        for event in pending {
+            if l.handle(mut s, event, mode) is .ForwardedKey(key) { keys.push(key) }
+        }
+    }
+    keys
 }

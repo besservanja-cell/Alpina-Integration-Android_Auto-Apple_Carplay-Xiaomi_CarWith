@@ -1,7 +1,7 @@
 Package {
     name: "transport"
-    caps: [.Net]
-    test_caps: []
+    caps: []
+    test_caps: [.Net]
     deps: [
         Dep { name: "core", source: .Path { path: "../core" } },
     ]

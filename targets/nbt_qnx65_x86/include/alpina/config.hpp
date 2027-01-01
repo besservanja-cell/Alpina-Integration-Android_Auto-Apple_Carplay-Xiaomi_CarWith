@@ -18,6 +18,7 @@ struct RuntimeConfig {
     bool wireless_ble_wifi_enabled;
     bool pdc_override_enabled;
     bool menu_override_enabled;
+    bool warning_override_enabled;
     bool require_backup_before_write;
 
     RuntimeConfig()
@@ -29,10 +30,11 @@ struct RuntimeConfig {
           wireless_ble_wifi_enabled(true),
           pdc_override_enabled(true),
           menu_override_enabled(true),
+          warning_override_enabled(true),
           require_backup_before_write(true) {}
 };
 
-/// Parse a flat JSON vehicle config (e.g. `config/alpina_b3_nbt.example.json`)
+/// Parse a bounded JSON vehicle config (e.g. `config/alpina_b3_nbt.example.json`)
 /// and strictly enforce safety invariants (PDC/MENU overrides, valid favorite button 1..8).
 bool load_runtime_config(const std::string& path, RuntimeConfig& out_cfg, std::string& out_error);
 bool parse_runtime_config_text(const std::string& json_text, RuntimeConfig& out_cfg, std::string& out_error);

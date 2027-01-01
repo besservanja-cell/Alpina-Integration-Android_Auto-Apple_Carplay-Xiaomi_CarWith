@@ -16,6 +16,10 @@
 
 ---
 
+## Stand der Umsetzung
+
+Die folgenden Abschnitte beschreiben die Ziele. M3 hat bisher synthetische Host-Tests und eine [separate TCP-Probe](../scripts/README.md) für den Laptop. Die Ende-zu-Ende-Verbindung mit dem Xiaomi und `nbt_sim` bleibt ein Abnahmekriterium. **M4 und M5 sind bis dahin zurückgestellt.** M6 prüft einen simulierten Zielrechner. Der C++98-Host-Build bereitet M8 vor. Die Hardware- und SDK-Nachweise für M7 sowie die Freigabe für M9 stehen aus. [Testergebnisse und Übergabe](HANDOFF.md).
+
 ## Phase A – Blood-Prototyp & Protokoll-Core (Host-First)
 
 ### M0 – Blood Workspace & CI/Test-Basis
@@ -83,7 +87,7 @@
 
 - **Akzeptanzkriterien (M3 gesamt):**
   - Synthetische Tests und Replay-Sessions laufen in `blood test` grün.
-  - **Realer Feldtest (mit Nutzer):** Dokumentierter Verbindungstest zwischen dem echten Xiaomi 18 Pro Max (China-ROM, Build-Nummer in `docs/ZIELKLAERUNG.md` eintragen) und `nbt_sim` auf dem Laptop. Erst danach gilt M3 als vollständig abgeschlossen.
+  - **Realer Feldtest (mit Nutzer):** Dokumentierter Verbindungstest zwischen dem echten Xiaomi 18 Pro Max (China-ROM, Build `4.0.36.0.XEOCNXM.D02`) und `nbt_sim` auf dem Laptop. Erst danach gilt M3 als vollständig abgeschlossen.
 
 ### M4 – Android Auto Empfänger (`packages/proto_android_auto`) – PRIORITÄT 2
 **Ziel:** Unterstützung klassischer Android-Geräte (und ggf. Xiaomi-Geräte mit funktionsfähigem AA) gegen `nbt_sim`. Grundlage: [`docs/protocols/ANDROID_AUTO.md`](protocols/ANDROID_AUTO.md).

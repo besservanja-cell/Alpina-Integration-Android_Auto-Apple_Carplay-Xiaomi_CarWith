@@ -1,0 +1,143 @@
+namespace proto_carwith
+
+/// Each stream has an independent unsigned millisecond clock. Accept wrap and
+/// equal timestamps. Late frames must neither rewind time nor reach a sink.
+@derive(Copy)
+priv struct MediaTime {
+    priv last: Option<u32> = .None
+    priv ms: u64 = 0
+}
+
+pub fn MediaTime.accept(mut t: MediaTime, stamp: u32) -> Option<u64> {
+    let delta = stamp.to_u64()
+    if t.last is .Some(last) {
+        delta = (delta + 4294967296 - last.to_u64()) % 4294967296
+        if delta >= 2147483648 { return .None }
+    }
+    if delta > std.u64.MAX / 1000 - t.ms { return .None }
+    t.ms += delta
+    t.last = .Some(stamp)
+    .Some(t.ms * 1000)
+}
+
+priv struct AudioLane {
+    priv decoder: ChannelDecoder = ChannelDecoder.new(.MediaAudio)
+    priv format: Option<AudioConfig> = .None
+    priv paused: bool = false
+    priv clock: MediaTime = MediaTime {}
+    priv skip_partial: bool = false
+}
+
+pub fn AudioLane.on_resume(mut a: AudioLane) {
+    a.skip_partial = a.decoder.buffered_len() != 0
+}
+
+pub fn AudioLane.receive(mut a: AudioLane, bytes: [u8], session: core.Session)
+    needs { core.AudioOut } fails { transport.TransportError, core.ConnectionError } {
+    a.decoder.push(bytes)?
+    while a.decoder.next_frame()? is .Some(f) {
+        let visible = !a.skip_partial && session.state() == .Streaming
+        a.skip_partial = false
+        match f.msg_type {
+            .MediaInit | .TtsInit | .VoiceInit => {
+                let format = pb_decode_audio_format(f.payload)?
+                if f.channel != .MediaAudio { format.channels = 1 }
+                a.format = .Some(format)
+                a.paused = false
+                a.clock = MediaTime {}
+            },
+            .MediaStop | .TtsStop | .VoiceStop | .VoiceInterrupt => a.format = .None,
+            .MediaPause | .MediaResume => {
+                if a.format.is_none() { fail transport.TransportError.InvalidHeader }
+                a.paused = f.msg_type == .MediaPause
+            },
+            .MediaNormalData | .TtsNormalData | .VoiceData => {
+                let .Some(fmt) = a.format else { fail transport.TransportError.InvalidHeader }
+                if f.payload.is_empty() || f.payload.len() % (2 * fmt.channels.to_u64()) != 0 {
+                    fail transport.TransportError.InvalidHeader
+                }
+                let .Some(us) = a.clock.accept(f.timestamp_ms) else { continue }
+                if !visible || a.paused { continue }
+                session.play(core.AudioPcm {
+                    timestamp_us: us, sample_rate_hz: fmt.sample_rate_hz,
+                    channels: fmt.channels, samples: decode_pcm_i16(f.payload)?,
+                })?
+            },
+            _ => fail transport.TransportError.InvalidHeader,
+        }
+    }
+}
+
+/// Inspect Annex B boundaries, not the contents of compressed slices.
+/// Returns (has picture, has IDR). Parameter sets may precede a picture.
+priv fn annex_b(data: [u8]) -> (bool, bool) fails { transport.TransportError } {
+    let marker: [u8; 3] = [0,0,1]
+    let n = data.len()
+    let at = std.bytes.find(data, 0, n, marker)
+    if at == n || at > 1 || (at == 1 && data[0] != 0) { fail .InvalidHeader }
+    let picture = false
+    let idr = false
+    let count: u64 = 0
+    while at < n {
+        let start = at + 3
+        if start >= n { fail .TruncatedFrame }
+        at = std.bytes.find(data, start, n, marker)
+        let end = at
+        if at < n && end > start && data[end - 1] == 0 { end -= 1 }
+        if end - start < 2 { fail .TruncatedFrame }
+        let kind = data[start] & 31
+        if data[start] & 128 != 0 || kind == 0 || kind > 12 || (kind == 9 && picture) {
+            fail .InvalidHeader
+        }
+        if kind <= 5 { picture = true }
+        if kind == 5 { idr = true }
+        count += 1
+        if count > 1024 { fail .FrameTooLarge }
+    }
+    (picture, idr)
+}
+
+priv struct VideoLane {
+    priv decoder: ChannelDecoder = ChannelDecoder.new(.Video)
+    priv clock: MediaTime = MediaTime {}
+    priv prefix: Vec<u8> = []
+    priv need_idr: bool = true
+    priv skip_partial: bool = false
+}
+
+pub fn VideoLane.suspend(mut v: VideoLane) {
+    v.need_idr = true
+    v.prefix.clear()
+}
+
+pub fn VideoLane.on_resume(mut v: VideoLane) {
+    v.skip_partial = v.decoder.buffered_len() != 0
+}
+
+pub fn VideoLane.receive(mut v: VideoLane, bytes: [u8], session: core.Session)
+    needs { core.Display } fails { transport.TransportError, core.ConnectionError } {
+    v.decoder.push(bytes)?
+    while v.decoder.next_frame()? is .Some(f) {
+        let visible = !v.skip_partial && session.state() == .Streaming
+        v.skip_partial = false
+        if f.msg_type == .VideoHeartbeat && f.payload.is_empty() { continue }
+        if f.msg_type != .VideoData { fail transport.TransportError.InvalidHeader }
+        v.deliver(f.timestamp_ms, f.payload, visible, session)?
+    }
+}
+
+pub fn VideoLane.deliver(mut v: VideoLane, stamp: u32, payload: [u8], visible: bool, session: core.Session)
+    needs { core.Display } fails { transport.TransportError, core.ConnectionError } {
+    let .Some(us) = v.clock.accept(stamp) else { return }
+    if !visible { return }
+    let (picture, idr) = annex_b(payload)?
+    if !picture {
+        transport.append_bounded(mut v.prefix, payload, 65536)?
+        return
+    }
+    if v.need_idr && !idr { return }
+    transport.append_bounded(mut v.prefix, payload, MAX_MEDIA_PAYLOAD)?
+    v.need_idr = false
+    let data = std.mem.replace(mut v.prefix, [])
+    session.present(core.VideoFrame { timestamp_us: us, width: NBT_WIDTH, height: NBT_HEIGHT, data })?
+}

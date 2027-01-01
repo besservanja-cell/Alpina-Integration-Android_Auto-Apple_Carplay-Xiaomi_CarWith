@@ -39,6 +39,9 @@ pub enum DeployError {
     ApprovalRequired,
     BackupMissing,
     BackupIncomplete,
+    StaleBackup,
+    SizeLimit,
+    EmptyArtifact,
     ChecksumMismatch,
     EmptyManifest,
     DuplicateManifestPath,
@@ -69,6 +72,18 @@ pub struct PreflightReport {
     pub notes: Vec<str>
 }
 
+/// Bound untrusted version labels and reject whitespace-only or multiline input.
+pub fn valid_version(value: str) -> bool {
+    let bytes = std.bytes.of_str(value)
+    if bytes.is_empty() || bytes.len() > 128 { return false }
+    let nonblank = false
+    for b in bytes {
+        if b < 32 || b == 127 { return false }
+        if b > 32 { nonblank = true }
+    }
+    nonblank
+}
+
 /// Strictly validate read-only target information before allowing any dry-run or write step.
 pub fn validate_preflight(info: TargetInfo, policy: PreflightPolicy) -> PreflightReport
     fails { DeployError } {
@@ -78,7 +93,7 @@ pub fn validate_preflight(info: TargetInfo, policy: PreflightPolicy) -> Prefligh
     if info.map_family != .Next {
         fail .UnsupportedMapFamily(info.map_family)
     }
-    if std.bytes.of_str(info.sw_version).is_empty() {
+    if !valid_version(info.sw_version) {
         fail .EmptySoftwareVersion
     }
     if info.free_space_kib < policy.min_free_space_kib {

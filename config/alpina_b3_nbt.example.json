@@ -23,7 +23,7 @@
     "favorite_long_also_launches": true,
     "allow_live_rebind_on_long_press": true,
     "back_long_enabled": true,
-    "notes": "Favorite buttons 1..8 supported; default 6 leaves e.g. button 8 untouched for BMW Sportanzeigen. Long-pressing a favorite button while CarWith is active rebinds it."
+    "notes": "Favorite buttons 1..8 supported; default 6 reserves button 8 for BMW Sportanzeigen. A long press while streaming rebinds buttons 1..7. Button 8 requires explicit configuration."
   },
   "protocols": {
     "priority_order": [
@@ -57,6 +57,7 @@
   },
   "safety": {
     "pdc_reverse_camera_always_overrides": true,
+    "warning_always_overrides": true,
     "menu_key_returns_to_oem_idrive": true,
     "deployer_default_mode": "read_only",
     "require_verified_backup_before_write": true

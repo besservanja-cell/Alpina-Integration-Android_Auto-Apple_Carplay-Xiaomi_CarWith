@@ -2,6 +2,7 @@
 #define ALPINA_IDRIVE_HMI_HPP
 
 #include <stdint.h>
+#include <vector>
 #include "alpina/core.hpp"
 
 namespace alpina {
@@ -126,11 +127,15 @@ public:
                          const core::InputEvent& input,
                          Navigation::Value mode);
 
+    void poll_batch(core::Session& session, const core::Hal& hal, core::IInputSource& source,
+                    Navigation::Value mode, std::vector<Key::Value>& keys);
+
 private:
     LauncherConfig config_;
     uint8_t media_press_count_;
     uint64_t last_media_ms_;
     bool has_last_media_;
+    bool draining_;
 };
 
 } // namespace hmi

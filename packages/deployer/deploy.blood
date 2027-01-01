@@ -11,9 +11,16 @@ pub enum DeployMode {
 /// Abstract ENET/SSH target operations (mocked in Phase A, bound to authorized transport in Phase B).
 pub service NbtTarget {
     fn probe_info() -> TargetInfo fails { DeployError }
-    fn read_file(path: str) -> Option<Vec<u8>> fails { DeployError }
-    fn write_file(path: str, data: [u8]) fails { DeployError }
-    fn remove_file(path: str) fails { DeployError }
+    fn read_file(path: str, limit: u64) -> Option<Vec<u8>> fails { DeployError }
+}
+
+/// Providers must compare and mutate atomically, only on ordinary files
+/// below DEPLOY_ROOT. A mismatch fails StaleBackup. Errors leave the path
+/// unchanged. A committed write returns the digest of the actual stored bytes
+/// so a later rollback can distinguish them from an intervening change.
+pub service NbtWriter {
+    fn write_file(path: str, expected: Option<[u8; 32]>, data: [u8]) -> [u8; 32] fails { DeployError }
+    fn remove_file(path: str, expected: [u8; 32]) fails { DeployError }
 }
 
 @derive(Eq)
@@ -37,12 +44,15 @@ pub fn create_backup(manifest: ReleaseManifest) -> BackupArchive
     needs { NbtTarget }
     fails { DeployError } {
     manifest.validate()?
+    let preflight = run_preflight(PreflightPolicy { min_free_space_kib: 0 })?
+    let total: u64 = 0
     let entries: Vec<BackupEntry> = []
     let i: u64 = 0
     while i < manifest.entries.len() {
         let path = manifest.entries[i].target_path
-        match NbtTarget.read_file(path)? {
+        match NbtTarget.read_file(path, MAX_ARTIFACT_BYTES)? {
             .Some(data) => {
+                total = checked_size(total, data.len())?
                 let hash = sha256_bytes(data)
                 entries.push(BackupEntry {
                     target_path: path.clone(),
@@ -64,125 +74,132 @@ pub fn create_backup(manifest: ReleaseManifest) -> BackupArchive
     }
     BackupArchive {
         created_for_version: manifest.release_version.clone(),
+        target_sw_version: preflight.info.sw_version.clone(),
         entries: entries,
     }
 }
 
-/// Restore every previously existing file (with SHA-256 readback) and remove newly created paths.
-pub fn rollback(backup: BackupArchive)
-    needs { NbtTarget }
-    fails { DeployError } {
-    let i: u64 = 0
-    while i < backup.entries.len() {
-        let entry = backup.entries[i]
-        if entry.existed {
-            let .Some(expected_hash) = entry.original_sha256 else {
-                fail .RollbackFailed
-            }
-            let .Some(bytes) = entry.original_bytes else {
-                fail .RollbackFailed
-            }
-            let write_res = (try NbtTarget.write_file(entry.target_path, bytes))
-            if write_res.err() is .Some(_) {
-                fail .RollbackFailed
-            }
-            let readback = NbtTarget.read_file(entry.target_path) catch {
-                _err => fail .RollbackFailed,
-            }
-            let .Some(actual_bytes) = readback else {
-                fail .RollbackFailed
-            }
-            if sha256_bytes(actual_bytes) != expected_hash {
-                fail .RollbackFailed
-            }
-        } else {
-            let rm_res = (try NbtTarget.remove_file(entry.target_path))
-            if rm_res.err() is .Some(_) {
-                fail .RollbackFailed
-            }
-        }
-        i += 1
-    }
-}
-
-priv fn collect_planned_paths(manifest: ReleaseManifest) -> Vec<str> {
-    let out: Vec<str> = []
-    let i: u64 = 0
-    while i < manifest.entries.len() {
-        out.push(manifest.entries[i].target_path.clone())
-        i += 1
-    }
-    out
-}
-
-/// Safe deployment state machine enforcing pre-flight, manifest integrity, backup, and approval.
-pub fn execute_deploy(
-    manifest: ReleaseManifest,
-    backup: Option<BackupArchive>,
-    mode: DeployMode,
-    policy: PreflightPolicy,
-) -> DeployOutcome
-    needs { NbtTarget }
-    fails { DeployError } {
+/// Read-only entry point. Its effect set has no mutation service.
+pub fn inspect_deploy(manifest: ReleaseManifest, policy: PreflightPolicy) -> DeployOutcome
+    needs { NbtTarget } fails { DeployError } {
     let preflight = run_preflight(policy)?
     manifest.validate()?
-    let planned = collect_planned_paths(manifest)
-
-    match mode {
-        .ReadOnly => DeployOutcome {
-            preflight: preflight,
-            planned_paths: planned,
-            written_paths: [],
-            rolled_back: false,
-        },
-        .DryRun => {
-            let .Some(b) = backup else { fail .BackupMissing }
-            b.verify_covers(manifest)?
-            DeployOutcome {
-                preflight: preflight,
-                planned_paths: planned,
-                written_paths: [],
-                rolled_back: false,
-            }
-        },
-        .Apply { user_approved } => {
-            if !user_approved { fail .ApprovalRequired }
-            let .Some(b) = backup else { fail .BackupMissing }
-            b.verify_covers(manifest)?
-            let written: Vec<str> = []
-            let i: u64 = 0
-            while i < manifest.entries.len() {
-                let entry = manifest.entries[i]
-                let write_err = (try NbtTarget.write_file(entry.target_path, entry.payload)).err()
-                if write_err is .Some(err) {
-                    rollback(b)?
-                    fail err
-                }
-                let readback = NbtTarget.read_file(entry.target_path) catch {
-                    err => {
-                        rollback(b)?
-                        fail err
-                    },
-                }
-                let .Some(actual_bytes) = readback else {
-                    rollback(b)?
-                    fail .ChecksumMismatch
-                }
-                if sha256_bytes(actual_bytes) != entry.sha256 {
-                    rollback(b)?
-                    fail .ChecksumMismatch
-                }
-                written.push(entry.target_path.clone())
-                i += 1
-            }
-            DeployOutcome {
-                preflight: preflight,
-                planned_paths: planned,
-                written_paths: written,
-                rolled_back: false,
-            }
-        },
+    let planned: Vec<str> = []
+    let total: u64 = 0
+    for entry in manifest.entries {
+        planned.push(entry.target_path.clone())
+        total = checked_size(total, entry.payload.len())?
     }
+    if (total + 1023) / 1024 > preflight.info.free_space_kib { fail .InsufficientSpace }
+    DeployOutcome { preflight, planned_paths: planned, written_paths: [], rolled_back: false }
+}
+
+priv fn file_digest(path: str) -> Option<[u8; 32]> needs { NbtTarget } fails { DeployError } {
+    let .Some(data) = NbtTarget.read_file(path, MAX_ARTIFACT_BYTES)? else { return .None }
+    if data.len() > MAX_ARTIFACT_BYTES { fail .SizeLimit }
+    .Some(sha256_bytes(data))
+}
+
+/// Validate the entire plan and current contents before any mutation. On a
+/// manual restore, accept already restored paths as well as this release.
+priv fn verify_snapshot(m: ReleaseManifest, b: BackupArchive, sw: str, restoring: bool)
+    needs { NbtTarget } fails { DeployError } {
+    b.verify_covers(m)?
+    if b.target_sw_version != sw { fail .StaleBackup }
+    for entry in m.entries {
+        let idx = b.index_of(entry.target_path)?
+        let actual = file_digest(entry.target_path)?
+        if actual != b.entries[idx].original_sha256 && !(restoring && actual == .Some(entry.sha256)) {
+            fail .StaleBackup
+        }
+    }
+}
+
+priv fn restore_entry(entry: BackupEntry, committed: [u8; 32]) -> bool
+    needs { NbtTarget, NbtWriter } fails { DeployError } {
+    let before = file_digest(entry.target_path)?
+    if before == entry.original_sha256 { return false }
+    if before != .Some(committed) { fail .StaleBackup }
+    if entry.existed {
+        let .Some(data) = entry.original_bytes else { fail .BackupIncomplete }
+        let _ = NbtWriter.write_file(entry.target_path, before, data)?
+    } else {
+        NbtWriter.remove_file(entry.target_path, committed)?
+    }
+    if file_digest(entry.target_path)? != entry.original_sha256 { fail .RollbackFailed }
+    true
+}
+
+/// Undo only committed writes, in reverse order. A failure on one path must
+/// never prevent a recovery attempt on the other paths.
+priv fn restore_prefix(m: ReleaseManifest, b: BackupArchive, committed: [[u8; 32]]) -> Vec<str>
+    needs { NbtTarget, NbtWriter } fails { DeployError } {
+    let failed = false
+    let restored: Vec<str> = []
+    let i = committed.len()
+    while i > 0 {
+        i -= 1
+        let path = m.entries[i].target_path
+        let idx = b.index_of(path)?
+        match try restore_entry(b.entries[idx], committed[i]) {
+            .Err(_) => failed = true,
+            .Ok(changed) => { if changed { restored.push(path.clone()) } },
+        }
+    }
+    if failed { fail .RollbackFailed }
+    restored
+}
+
+/// Public rollback is itself a write operation, subject to the same approval
+/// and manifest gates. It cannot use an arbitrary path list from a backup.
+pub fn rollback(manifest: ReleaseManifest, backup: BackupArchive, mode: DeployMode, policy: PreflightPolicy) -> DeployOutcome
+    needs { NbtTarget, NbtWriter } fails { DeployError } {
+    if mode != (.Apply { user_approved: true }) { fail .ApprovalRequired }
+    let preflight = run_preflight(policy)?
+    verify_snapshot(manifest, backup, preflight.info.sw_version, true)?
+    // Size the restoration, not the release. A removal-only rollback must
+    // remain possible when the caller's space policy allows a full disk.
+    let planned: Vec<str> = []
+    let total: u64 = 0
+    let committed: Vec<[u8; 32]> = []
+    for entry in manifest.entries {
+        planned.push(entry.target_path.clone())
+        committed.push(entry.sha256)
+        let idx = backup.index_of(entry.target_path)?
+        if backup.entries[idx].original_bytes is .Some(bytes) { total = checked_size(total, bytes.len())? }
+    }
+    if (total + 1023) / 1024 > preflight.info.free_space_kib { fail .InsufficientSpace }
+    let written = restore_prefix(manifest, backup, committed)?
+    DeployOutcome { preflight, planned_paths: planned, written_paths: written, rolled_back: true }
+}
+
+priv fn write_verified(entry: ArtifactEntry, expected: Option<[u8; 32]>, mut committed: Vec<[u8; 32]>)
+    needs { NbtTarget, NbtWriter } fails { DeployError } {
+    let digest = NbtWriter.write_file(entry.target_path, expected, entry.payload)?
+    committed.push(digest)
+    if file_digest(entry.target_path)? != .Some(entry.sha256) || digest != entry.sha256 { fail .ChecksumMismatch }
+}
+
+pub fn execute_deploy(manifest: ReleaseManifest, backup: Option<BackupArchive>, mode: DeployMode, policy: PreflightPolicy)
+    -> DeployOutcome needs { NbtTarget, NbtWriter } fails { DeployError } {
+    let plan = inspect_deploy(manifest, policy)?
+    if mode == .ReadOnly { return plan }
+    if mode != .DryRun && mode != (.Apply { user_approved: true }) { fail .ApprovalRequired }
+    let .Some(b) = backup else { fail .BackupMissing }
+    verify_snapshot(manifest, b, plan.preflight.info.sw_version, false)?
+    if mode == .DryRun { return plan }
+    let committed: Vec<[u8; 32]> = []
+    for entry in manifest.entries {
+        let idx = b.index_of(entry.target_path)?
+        write_verified(entry, b.entries[idx].original_sha256, mut committed) catch {
+            err => {
+                let _ = restore_prefix(manifest, b, committed)?
+                fail err
+            },
+        }
+        plan.written_paths.push(entry.target_path.clone())
+    }
+    plan
 }
 
 /// Deterministic in-memory mock NBT target state for Phase A deployer verification.
@@ -193,7 +210,12 @@ pub struct MockTargetState {
     pub remove_count: u64 = 0
     pub probe_err: Option<DeployError> = .None
     pub fail_write_path: Option<str> = .None
+    pub fail_readback_path: Option<str> = .None
+    pub skip_remove: bool = false
+    pub read_error_armed: bool = false
     pub corrupt_write_path: Option<str> = .None
+    pub changed_before_write: Option<str> = .None
+    pub changed_after_write: Option<str> = .None
 }
 
 pub fn MockTargetState.new(info: TargetInfo) -> MockTargetState {
@@ -217,6 +239,10 @@ pub service MockTargetControl {
     fn get_file(path: str) -> Option<Vec<u8>>
     fn fail_write_on(path: Option<str>)
     fn corrupt_write_on(path: Option<str>)
+    fn fail_readback_on(path: str)
+    fn skip_next_remove()
+    fn change_before_write(path: str)
+    fn change_after_write(path: str)
     fn write_count() -> u64
     fn remove_count() -> u64
 }
@@ -231,8 +257,14 @@ priv fn default_hu_nbt_info() -> TargetInfo {
     }
 }
 
+priv fn mock_digest(files: [(str, Vec<u8>)], path: str) -> Option<[u8; 32]> {
+    let .Some(idx) = find_file_idx(files, path) else { return .None }
+    let (_, data) = files[idx]
+    .Some(sha256_bytes(data))
+}
+
 /// Pure, deterministic mock implementing `NbtTarget` without any real network or vehicle I/O.
-pub layer MockNbtTarget: NbtTarget, MockTargetControl {
+pub layer MockNbtTarget: NbtTarget, NbtWriter, MockTargetControl {
     let state: std.sync.Mutex<MockTargetState> = std.sync.Mutex.new(MockTargetState.new(default_hu_nbt_info()))
 
     fn probe_info() -> TargetInfo fails { DeployError } {
@@ -242,10 +274,16 @@ pub layer MockNbtTarget: NbtTarget, MockTargetControl {
         })
     }
 
-    fn read_file(path: str) -> Option<Vec<u8>> fails { DeployError } {
+    fn read_file(path: str, limit: u64) -> Option<Vec<u8>> fails { DeployError } {
         state.with(|mut s| {
+            if s.read_error_armed && s.fail_readback_path == .Some(path.clone()) {
+                s.read_error_armed = false
+                s.fail_readback_path = .None
+                fail .TargetUnreachable
+            }
             if find_file_idx(s.files, path) is .Some(idx) {
                 let (_p, data) = s.files[idx]
+                if data.len() > limit { fail .SizeLimit }
                 .Some(data.clone())
             } else {
                 .None
@@ -253,9 +291,19 @@ pub layer MockNbtTarget: NbtTarget, MockTargetControl {
         })
     }
 
-    fn write_file(path: str, data: [u8]) fails { DeployError } {
+    fn write_file(path: str, expected: Option<[u8; 32]>, data: [u8]) -> [u8; 32] fails { DeployError } {
         state.with(|mut s| {
+            if s.changed_before_write == .Some(path.clone()) {
+                s.changed_before_write = .None
+                if find_file_idx(s.files, path) is .Some(idx) {
+                    s.files[idx] = (path.clone(), [88])
+                } else {
+                    s.files.push((path.clone(), [88]))
+                }
+            }
+            if mock_digest(s.files, path) != expected { fail .StaleBackup }
             s.write_count += 1
+            if s.fail_readback_path == .Some(path.clone()) { s.read_error_armed = true }
             if s.fail_write_path is .Some(fp) {
                 if fp == path {
                     s.fail_write_path = .None
@@ -270,17 +318,29 @@ pub layer MockNbtTarget: NbtTarget, MockTargetControl {
                     s.corrupt_write_path = .None
                 }
             }
+            let digest = sha256_bytes(stored)
+            if s.changed_after_write == .Some(path.clone()) {
+                // Simulate a new owner between the commit and its readback.
+                stored = [77]
+                s.changed_after_write = .None
+            }
             if find_file_idx(s.files, path) is .Some(idx) {
                 s.files[idx] = (path.clone(), stored)
             } else {
                 s.files.push((path.clone(), stored))
             }
+            digest
         })
     }
 
-    fn remove_file(path: str) fails { DeployError } {
+    fn remove_file(path: str, expected: [u8; 32]) fails { DeployError } {
         state.with(|mut s| {
+            if mock_digest(s.files, path) != .Some(expected) { fail .StaleBackup }
             s.remove_count += 1
+            if s.skip_remove {
+                s.skip_remove = false
+                return
+            }
             if find_file_idx(s.files, path) is .Some(idx) {
                 let _removed = s.files.try_remove(idx)
             }
@@ -324,6 +384,22 @@ pub layer MockNbtTarget: NbtTarget, MockTargetControl {
 
     fn corrupt_write_on(path: Option<str>) {
         state.with(|mut s| { s.corrupt_write_path = path.clone() })
+    }
+
+    fn fail_readback_on(path: str) {
+        state.with(|mut s| { s.fail_readback_path = .Some(path.clone()) })
+    }
+
+    fn change_before_write(path: str) {
+        state.with(|mut s| { s.changed_before_write = .Some(path.clone()) })
+    }
+
+    fn change_after_write(path: str) {
+        state.with(|mut s| { s.changed_after_write = .Some(path.clone()) })
+    }
+
+    fn skip_next_remove() {
+        state.with(|mut s| { s.skip_remove = true })
     }
 
     fn write_count() -> u64 {

@@ -62,6 +62,10 @@ void test_session_fsm_invariants() {
     core::Session s(core::ProtocolId::XiaomiCarWith, core::TransportKind::Usb);
 
     CHECK(s.state() == core::SessionState::Idle);
+    const core::Session muted = s.next(core::SessionEvent::project()).next(core::SessionEvent::menu())
+        .next(core::SessionEvent::project()).next(core::SessionEvent::discovered())
+        .next(core::SessionEvent::project()).next(core::SessionEvent::handshake_complete());
+    CHECK(muted.state() == core::SessionState::Backgrounded);
     s.dispatch(core::SessionEvent::project(), hal);
     CHECK(s.state() == core::SessionState::Discovering);
     s.dispatch(core::SessionEvent::discovered(), hal);
@@ -129,12 +133,7 @@ void test_carlife_wire_and_pcm() {
     p1.push_back(0x10);
     p1.push_back(0x01);
     std::vector<uint8_t> p2;
-    p2.push_back(0x05);
-    p2.push_back(0x00);
-    p2.push_back(0x01);
-    p2.push_back(0xE0);
-    p2.push_back(60);
-
+    carlife_pb::pb_encode_video_format(carlife_pb::VideoFormat(1280, 480, 60), p2);
     std::vector<uint8_t> f1;
     std::vector<uint8_t> f2;
     CHECK(carwith::encode_ctrl(carwith::CarLifeMsgType::ProtocolVersion, p1, f1) == carwith::WireError::None);
@@ -263,6 +262,12 @@ void test_iccoa_wire_and_handover() {
     vf.data.push_back(0x00);
     vf.data.push_back(0x01);
     CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_BEHIND_POPUP);
+    CHECK(qnx_hal::NBT_ZORDER_PROJECTION == 64 && qnx_hal::NBT_ZORDER_IDRIVE == 256);
+    CHECK(qnx_hal::NBT_ZORDER_BEHIND_POPUP == 300);
+    disp.select(core::Source::Projection);
+    CHECK(!disp.camera_state_known() && !disp.can_show_projection());
+    disp.set_oem_video_active(false);
+    CHECK(disp.camera_state_known() && !disp.can_show_projection());
     disp.select(core::Source::Projection);
     CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_PROJECTION);
     CHECK(disp.can_show_projection());
@@ -271,24 +276,44 @@ void test_iccoa_wire_and_handover() {
     CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_BEHIND_POPUP);
     CHECK(disp.present(vf));
     CHECK(disp.presented_frames() == 0);
+    disp.select(core::Source::Projection);
     disp.set_oem_video_active(false);
+    CHECK(!disp.can_show_projection());
+    disp.select(core::Source::Projection);
     CHECK(disp.can_show_projection());
     CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_PROJECTION);
     CHECK(disp.present(vf));
     CHECK(disp.presented_frames() == 1);
+    vf.width = 1;
+    CHECK(!disp.present(vf));
+    vf.width = carwith::NBT_WIDTH;
+    vf.data.clear();
+    CHECK(!disp.present(vf) && disp.presented_frames() == 1);
     disp.select(core::Source::Oem);
     CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_BEHIND_POPUP);
 
-    qnx_hal::QnxIoAudioOut aud;
+    qnx_hal::QnxIoAudioOut aud(disp);
     core::AudioPcm pcm(0, qnx_hal::NBT_AUDIO_SAMPLE_RATE_HZ, 2);
     pcm.samples.push_back(1);
     pcm.samples.push_back(-1);
     aud.route(core::Source::Projection);
     CHECK(aud.play(pcm));
     CHECK(aud.played_packets() == 0);
-    aud.set_online_ent_active(true);
-    CHECK(aud.play(pcm));
-    CHECK(aud.played_packets() == 1);
+    aud.set_a2i_source(0xf3);
+    CHECK(aud.play(pcm) && aud.played_packets() == 0);
+    disp.select(core::Source::Projection);
+    aud.set_a2i_source(0xf6);
+    CHECK(aud.play(pcm) && aud.played_packets() == 0);
+    aud.set_a2i_source(0xf3);
+    CHECK(aud.play(pcm) && aud.played_packets() == 1);
+    pcm.samples.pop_back();
+    CHECK(!aud.play(pcm) && aud.played_packets() == 1);
+    pcm.samples.push_back(0);
+    disp.set_oem_video_active(true);
+    CHECK(aud.play(pcm) && aud.played_packets() == 1);
+    disp.invalidate_oem_video();
+    CHECK(!disp.can_show_projection() && !disp.camera_state_known());
+    CHECK(aud.play(pcm) && aud.played_packets() == 1);
 
     qnx_hal::QnxMonotonicClock clk;
     (void)clk.monotonic_ms();
@@ -314,6 +339,25 @@ void test_launcher_media_triple_and_favorite_buttons() {
     hmi::Launcher launcher(cfg);
     core::Session s(core::ProtocolId::XiaomiCarWith, core::TransportKind::BluetoothWifi);
 
+    {
+        core::Session t(core::ProtocolId::XiaomiCarWith, core::TransportKind::Usb);
+        hmi::Launcher other(cfg);
+        const uint64_t last = static_cast<uint64_t>(-1);
+        const uint64_t times[] = {last - 1, last, 0, 0, 0, 751, 1501, 2251};
+        for (size_t i = 0; i < 8; ++i) {
+            mock.now_ms = times[i];
+            const core::InputEvent media = core::InputEvent::simple(core::InputEventKind::Media);
+            CHECK(other.handle(t, hal, media, hmi::Navigation::Rotary).kind ==
+                (i == 7 ? hmi::LaunchOutcomeKind::TriggeredProject : hmi::LaunchOutcomeKind::Consumed));
+        }
+        CHECK(t.state() == core::SessionState::Discovering);
+        t.dispatch(core::SessionEvent::discovered(), hal);
+        other.handle(t, hal, core::InputEvent::simple(core::InputEventKind::Menu), hmi::Navigation::Rotary);
+        other.handle(t, hal, core::InputEvent::simple(core::InputEventKind::BackLong), hmi::Navigation::Rotary);
+        t.dispatch(core::SessionEvent::handshake_complete(), hal);
+        CHECK(t.state() == core::SessionState::Backgrounded);
+    }
+
     // Slow/partial MEDIA taps must not launch; 3 taps within 750 ms launch.
     mock.now_ms = 1000;
     CHECK(launcher.handle(s, hal, core::InputEvent::simple(core::InputEventKind::Media), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
@@ -336,6 +380,13 @@ void test_launcher_media_triple_and_favorite_buttons() {
     CHECK(bound.kind == hmi::LaunchOutcomeKind::BoundFavorite && bound.button == 6);
     CHECK(launcher.config().has_favorite_button && launcher.config().favorite_button == 6);
 
+    for (unsigned n = 0; n < 256; ++n) {
+        if (n > 0 && n < 8) continue;
+        const uint8_t btn = static_cast<uint8_t>(n);
+        CHECK(launcher.handle(s, hal, core::InputEvent::favorite_long(btn), hmi::Navigation::Rotary).kind ==
+            hmi::LaunchOutcomeKind::Consumed);
+        CHECK(launcher.config().favorite_button == 6);
+    }
     // MENU hides projection; button 8 (Sportanzeigen) is untouched; button 6 launches.
     CHECK(launcher.handle(s, hal, core::InputEvent::simple(core::InputEventKind::Menu), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
     CHECK(s.state() == core::SessionState::Backgrounded);
@@ -352,6 +403,177 @@ void test_launcher_media_triple_and_favorite_buttons() {
     CHECK(launcher.handle(s, hal, core::InputEvent::pdc(false), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
     CHECK(launcher.handle(s, hal, core::InputEvent::favorite_short(6), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::TriggeredProject);
     CHECK(s.state() == core::SessionState::Streaming);
+}
+
+class QueueInput : public core::IInputSource {
+public:
+    QueueInput() : pos(0) {}
+    std::vector<core::InputEvent> events;
+    size_t pos;
+    bool poll(core::InputEvent& input) {
+        if (pos >= events.size()) return false;
+        input = events[pos++];
+        return true;
+    }
+};
+
+void test_priority_batch() {
+    MockHal mock;
+    core::Hal hal(&mock, &mock, &mock, &mock);
+    core::Session s(core::ProtocolId::XiaomiCarWith, core::TransportKind::Usb);
+    const hmi::LauncherConfig cfg;
+    hmi::Launcher launcher(cfg);
+    QueueInput source;
+    std::vector<hmi::Key::Value> keys;
+    source.events.push_back(core::InputEvent::favorite_short(6));
+    launcher.poll_batch(s, hal, source, hmi::Navigation::Rotary, keys);
+    s.dispatch(core::SessionEvent::discovered(), hal);
+    s.dispatch(core::SessionEvent::handshake_complete(), hal);
+    CHECK(s.state() == core::SessionState::Streaming);
+    source.events.push_back(core::InputEvent::simple(core::InputEventKind::Press));
+    source.events.push_back(core::InputEvent::pdc(true));
+    source.events.push_back(core::InputEvent::favorite_long(7));
+    launcher.poll_batch(s, hal, source, hmi::Navigation::Rotary, keys);
+    CHECK(keys.empty() && mock.screen == core::Source::Oem && launcher.config().favorite_button == 6);
+    source.events.push_back(core::InputEvent::pdc(false));
+    source.events.push_back(core::InputEvent::favorite_short(6));
+    launcher.poll_batch(s, hal, source, hmi::Navigation::Rotary, keys);
+    CHECK(s.state() == core::SessionState::Backgrounded);
+    source.events.push_back(core::InputEvent::favorite_short(6));
+    source.events.push_back(core::InputEvent::simple(core::InputEventKind::Press));
+    launcher.poll_batch(s, hal, source, hmi::Navigation::Rotary, keys);
+    CHECK(keys.size() == 1 && keys[0] == hmi::Key::Select);
+    for (int i = 0; i < 64; ++i) source.events.push_back(core::InputEvent::simple(core::InputEventKind::Media));
+    source.events.push_back(core::InputEvent::simple(core::InputEventKind::BackLong));
+    launcher.poll_batch(s, hal, source, hmi::Navigation::Rotary, keys);
+    CHECK(s.state() == core::SessionState::Backgrounded && keys.empty());
+    launcher.poll_batch(s, hal, source, hmi::Navigation::Rotary, keys);
+    CHECK(keys.empty() && mock.audio == core::Source::Oem && mock.screen == core::Source::Oem);
+    source.events.push_back(core::InputEvent::favorite_short(6));
+    launcher.poll_batch(s, hal, source, hmi::Navigation::Rotary, keys);
+    CHECK(s.state() == core::SessionState::Streaming && keys.empty());
+    source.events.push_back(core::InputEvent::favorite_short(6));
+    source.events.push_back(core::InputEvent::simple(core::InputEventKind::Menu));
+    launcher.poll_batch(s, hal, source, hmi::Navigation::Rotary, keys);
+    CHECK(s.state() == core::SessionState::Backgrounded && keys.empty());
+}
+
+typedef std::vector<uint8_t> Bytes;
+template<size_t N> Bytes bytes(const uint8_t (&array)[N]) { return Bytes(array, array + N); }
+
+void test_wire_limits_and_input_golden() {
+    typedef carwith::CarLifeMsgType Msg;
+    typedef carwith::WireError Error;
+    Bytes body(65535, 0), max_record;
+    CHECK(carwith::encode_ctrl(Msg::HuInfo, body, max_record) == Error::None);
+    Bytes next;
+    CHECK(carwith::encode_ctrl(Msg::VideoEncoderStart, Bytes(), next) == Error::None);
+    carwith::ChannelDecoder cmd(carwith::CarLifeChannel::Cmd);
+    carwith::WireFrame f;
+    bool has = false;
+    CHECK(cmd.push(NULL, 1) == Error::InvalidHeader);
+    CHECK(cmd.push(NULL, static_cast<size_t>(-1)) == Error::FrameTooLarge);
+    CHECK(cmd.push(&max_record[0], 65536) == Error::None);
+    CHECK(cmd.next_frame(has, f) == Error::None && !has);
+    CHECK(cmd.push(&max_record[65536], max_record.size() - 65536) == Error::None);
+    CHECK(cmd.push(&next[0], next.size()) == Error::None);
+    CHECK(cmd.next_frame(has, f) == Error::None && has && f.payload == body);
+    CHECK(cmd.push(&next[0], next.size()) == Error::None);
+    CHECK(cmd.next_frame(has, f) == Error::None && has);
+    CHECK(cmd.next_frame(has, f) == Error::None && has && cmd.buffered_len() == 0);
+    body.push_back(0);
+    CHECK(carwith::encode_ctrl(Msg::HuInfo, body, next) == Error::FrameTooLarge);
+    CHECK(carwith::encode_ctrl(Msg::VideoData, Bytes(), next) == Error::WrongRoute);
+    CHECK(carwith::encode_media(Msg::CarHardKey, 1, Bytes(), next) == Error::WrongRoute);
+
+    carwith::Cursor cursor(40);
+    cursor.move_by(2147483647, -2147483647 - 1);
+    CHECK(cursor.x == 1279 && cursor.y == 0);
+    CHECK(carwith::map_key(hmi::Key::Telephone, carwith::InputMode::HardKey, cursor).key_code == 29);
+    CHECK(carwith::map_key(hmi::Key::Navigation, carwith::InputMode::HardKey, cursor).key_code == 11);
+    carwith::CarLifeInput input = carwith::map_key(hmi::Key::NextFocus, carwith::InputMode::HardKey, cursor);
+    const uint8_t key[] = {0,2,0,0,0,6,128,8,8,6};
+    CHECK(carwith::encode_input(input, next) == Error::None && next == bytes(key));
+    CHECK(cmd.push(&next[0], next.size()) == Error::None && cmd.next_frame(has, f) == Error::WrongRoute);
+    input.kind = carwith::CarLifeInputKind::TouchClick;
+    input.point = carwith::TouchPoint(680, 240);
+    const uint8_t tap[] = {0,6,0,0,0,6,128,2,8,168,5,16,240,1,0,6,0,0,0,6,128,3,8,168,5,16,240,1};
+    CHECK(carwith::encode_input(input, next) == Error::None && next == bytes(tap));
+    input.point.y = 480;
+    CHECK(carwith::encode_input(input, next) == Error::InvalidHeader);
+    const uint8_t ver[] = {0,4,0,0,0,1,128,1,8,4,16,1};
+    carlife_pb::pb_encode_protocol_version(carlife_pb::ProtocolVersion(4, 1), next);
+    CHECK(carwith::encode_ctrl(Msg::ProtocolVersion, next, next) == Error::None && next == bytes(ver));
+    const uint8_t pcm[] = {0,128,255,127};
+    std::vector<int16_t> samples;
+    CHECK(carwith::decode_pcm_i16(pcm, sizeof(pcm), samples) == Error::None);
+    CHECK(samples.size() == 2 && samples[0] == -32768 && samples[1] == 32767);
+    CHECK(carwith::decode_pcm_i16(NULL, 2, samples) == Error::InvalidHeader);
+}
+
+void test_protobuf_rejections() {
+    using namespace carlife_pb;
+    typedef carwith::WireError Error;
+    uint8_t wide[] = {255,255,255,255,255,255,255,255,255,1};
+    uint64_t n = 0;
+    size_t pos = 0;
+    CHECK(pb_decode_varint(wide, sizeof(wide), 0, n, pos) == Error::None);
+    CHECK(n == ~static_cast<uint64_t>(0) && pos == 10);
+    wide[9] = 2;
+    CHECK(pb_decode_varint(wide, sizeof(wide), 0, n, pos) == Error::InvalidHeader);
+    CHECK(pb_decode_varint(NULL, 1, 0, n, pos) == Error::InvalidHeader);
+    CHECK(pb_decode_varint(wide, sizeof(wide), static_cast<size_t>(-1), n, pos) == Error::TruncatedFrame);
+    const uint8_t overlong[] = {128,0};
+    CHECK(pb_decode_varint(overlong, 2, 0, n, pos) == Error::InvalidHeader);
+    uint32_t key = 0;
+    const uint8_t extensions[] = {8,6,17,0,0,0,0,0,0,0,0,26,2,8,0,37,1,2,3,4,40,0};
+    CHECK(pb_decode_hard_key(bytes(extensions), key) == Error::None && key == 6);
+    const uint8_t missing[] = {8,6,18,255,255,255,255,255,255,255,255,255,1};
+    CHECK(pb_decode_hard_key(bytes(missing), key) == Error::TruncatedFrame);
+    const uint8_t duplicate[] = {8,6,8,6};
+    CHECK(pb_decode_hard_key(bytes(duplicate), key) == Error::InvalidHeader);
+    const uint8_t overflow[] = {8,128,128,128,128,16};
+    CHECK(pb_decode_hard_key(bytes(overflow), key) == Error::InvalidHeader);
+    const uint8_t tag[] = {8,6,128,128,128,128,16,0};
+    CHECK(pb_decode_hard_key(bytes(tag), key) == Error::InvalidHeader);
+    const uint8_t illegal[] = {0,19,20,22,23};
+    for (size_t i = 0; i < sizeof(illegal); ++i) {
+        const uint8_t bad[] = {8,6,illegal[i]};
+        CHECK(pb_decode_hard_key(bytes(bad), key) == Error::InvalidHeader);
+    }
+    Bytes many;
+    pb_encode_hard_key(6, many);
+    for (size_t i = 0; i < 128; ++i) { many.push_back(16); many.push_back(0); }
+    CHECK(pb_decode_hard_key(many, key) == Error::FrameTooLarge);
+    CHECK(pb_decode_hard_key(Bytes(65536, 0), key) == Error::FrameTooLarge);
+    const uint8_t invalid_text[] = {34,1,255};
+    const uint8_t truncated[] = {34,16,65,66};
+    DeviceInfo info;
+    CHECK(pb_decode_device_info(bytes(invalid_text), info) == Error::InvalidHeader);
+    CHECK(pb_decode_device_info(bytes(truncated), info) == Error::TruncatedFrame);
+    const uint8_t match[] = {8,1,16,4};
+    const uint8_t mismatch[] = {8,2};
+    const uint8_t echo[] = {8,4,16,1};
+    bool ok = false;
+    CHECK(pb_version_matched(bytes(match), ok) == Error::None && ok);
+    CHECK(pb_version_matched(bytes(mismatch), ok) == Error::None && !ok);
+    CHECK(pb_version_matched(bytes(echo), ok) == Error::InvalidHeader);
+    std::vector<FeatureInt> features(1, FeatureInt("DISABLE_RESOLUTION_OPTION", 1));
+    Bytes encoded;
+    const uint8_t exact[] = {8,1,18,29,10,25,68,73,83,65,66,76,69,95,82,69,83,79,76,85,84,73,79,78,95,79,80,84,73,79,78,16,1};
+    CHECK(pb_encode_feature_map(features, encoded) == Error::None && encoded == bytes(exact));
+    for (size_t i = 0; i < encoded.size(); ++i)
+        CHECK(pb_decode_feature_map(Bytes(encoded.begin(), encoded.begin() + static_cast<ptrdiff_t>(i)), features) != Error::None);
+    const uint8_t repeated[] = {8,2,18,5,10,1,65,16,1,18,5,10,1,65,16,2};
+    const uint8_t count[] = {8,65};
+    CHECK(pb_decode_feature_map(bytes(repeated), features) == Error::InvalidHeader);
+    CHECK(pb_decode_feature_map(bytes(count), features) == Error::FrameTooLarge);
+    features.push_back(features[0]);
+    CHECK(pb_encode_feature_map(features, encoded) == Error::InvalidHeader);
+    const uint8_t audio[] = {8,196,216,2,16,12,24,2};
+    uint32_t rate = 0;
+    uint8_t channels = 0;
+    CHECK(pb_decode_audio_format(bytes(audio), rate, channels) == Error::None && rate == 44100 && channels == 2);
 }
 
 void test_carlife_pb_parity() {
@@ -410,12 +632,50 @@ void test_runtime_config_loader() {
     CHECK(cfg.launcher.media_triple_press && cfg.launcher.media_press_interval_ms == 750);
     CHECK(cfg.launcher.has_favorite_button && cfg.launcher.favorite_button == 6);
     CHECK(cfg.usb_carlife_enabled && cfg.wireless_ble_wifi_enabled);
-    CHECK(cfg.pdc_override_enabled && cfg.menu_override_enabled);
+    CHECK(cfg.pdc_override_enabled && cfg.menu_override_enabled && cfg.warning_override_enabled);
 
     // Safety invariant rejection: disabling PDC override must fail.
     CHECK(!config::parse_runtime_config_text("{\"pdc_reverse_camera_always_overrides\": false}", cfg, err));
     // Safety invariant rejection: favorite button outside 1..8 must fail.
     CHECK(!config::parse_runtime_config_text("{\"favorite_button\": 9}", cfg, err));
+    CHECK(config::parse_runtime_config_text(
+        " \n {\"_comment\":\"\\\"favorite_button\\\":9 \\uD83D\\uDE80\","
+        "\"activation\": {\"favorite_\\u0062utton\" : null, \"media_press_interval_ms\": 900}} ", cfg, err));
+    CHECK(!cfg.launcher.has_favorite_button && cfg.launcher.media_press_interval_ms == 900);
+    const char* invalid[] = {
+        "", "false", "{", "[]", "{}x", "{\"width\": 0}", "{\"width\":01}", "{\"width\":1.0}",
+        "{\"favorite_button\": -1}", "{\"favorite_button\": 1e1}", "{\"favorite_button\": \"6\"}",
+        "{\"favorite_button\":false}", "{\"favorite_button\":null!}", "{\"favorite_button\":7,}",
+        "{\"media_press_interval_ms\":18446744073709551616}", "{\"media_press_interval_ms\":0}",
+        "{\"activation\":{\"favorite_button\":6,\"favorite_\\u0062utton\":7}}",
+        "{\"favorite_button\":6,\"activation\":{\"favorite_button\":7}}",
+        "{\"safety\":{\"menu_key_returns_to_oem_idrive\":false}}",
+        "{\"safety\":{\"menu_key_returns_to_oem_idrive\":trueX}}",
+        "{\"safety\":{\"pdc_reverse_camera_always_overrides\":\"false\"}}",
+        "{\"safety\":{\"pdc_reverse_camera_always_overrides\":true,\"pdc_reverse_camera_always_overrides\":false}}",
+        "{\"safety\":{\"warning_always_overrides\":false}}",
+        "{\"safety\":{\"deployer_default_mode\":\"apply\"}}",
+        "{\"require_verified_backup_before_write\":false}", "{\"activation\":false}",
+        "{\"display\":{\"favorite_button\":5}}", "{\"activation\":{\"favorite_button\":[]}}",
+        "{\"transport\":{\"mode\":\"dual_auto\",\"usb_carlife_enabled\":false}}",
+        "{\"transport\":{\"preferred_wireless_flow\":\"bt_only\"}}",
+        "{\"protocols\":{\"priority_order\":[]}}",
+        "{\"protocols\":{\"priority_order\":[\"android_auto\",\"xiaomi_carwith\"]}}",
+        "{\"protocols\":{\"priority_order\":[\"xiaomi_carwith\",\"xiaomi_carwith\"]}}",
+        "{\"protocols\":{\"xiaomi_carwith\":{\"enabled\":true,\"submodules\":[\"baidu_carlife\"]}}}",
+        "{\"protocols\":{\"android_auto\":{\"enabled\":false,\"submodules\":[]}}}",
+        "{\"target_fps\":30,\"fallback_fps\":60}",
+        "{\"protocols\":{\"apple_carplay\":{\"enabled\":true}}}",
+        "{\"_comment\":\"\\uDC00\"}", "{\"_comment\":\"\\uD800\"}", "{\"_comment\":\"\\z\"}",
+        "{\"notes\":\"\xc0\x80\"}", "{\"notes\":\"\n\"}", "{\"notes\":[[[[[[[[[0]]]]]]]]]}"
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        CHECK(!config::parse_runtime_config_text(invalid[i], cfg, err));
+        CHECK(!err.empty() && !cfg.launcher.has_favorite_button);
+    }
+    CHECK(!config::parse_runtime_config_text(std::string(65537, ' '), cfg, err));
+    CHECK(config::parse_runtime_config_text("{\"favorite_button\":8}", cfg, err));
+    CHECK(cfg.launcher.favorite_button == 8 && err.empty());
 }
 
 int bind_ephemeral_loopback(uint16_t& out_port) {
@@ -466,7 +726,8 @@ void run_mock_carlife_server(int l_cmd, int l_vid) {
             if (fr.msg_type == carwith::CarLifeMsgType::ProtocolVersion && !sent_handshake) {
                 sent_handshake = true;
                 std::vector<uint8_t> vp, ip, fp, out;
-                carlife_pb::pb_encode_protocol_version(carlife_pb::ProtocolVersion(4, 1), vp);
+                vp.push_back(8);
+                vp.push_back(1); // MD_PROTOCOL_MATCH: status=1
                 carwith::encode_ctrl(carwith::CarLifeMsgType::ProtocolVersionMatch, vp, out);
                 send_raw(cmd_fd, out);
                 carlife_pb::pb_encode_device_info(carlife_pb::DeviceInfo("Xiaomi", "Mock18", "CarWith"), ip);
@@ -488,6 +749,7 @@ void run_mock_carlife_server(int l_cmd, int l_vid) {
                 h264.push_back(0x00);
                 h264.push_back(0x01);
                 h264.push_back(0x65);
+                h264.push_back(0x88);
                 carwith::encode_media(carwith::CarLifeMsgType::VideoData, 16, h264, frame);
                 send_raw(vid_fd, frame);
                 sent_video = true;
@@ -509,6 +771,7 @@ void test_carlife_posix_tcp_loopback() {
     pid_t pid = fork();
     CHECK(pid >= 0);
     if (pid == 0) {
+        alarm(5);
         run_mock_carlife_server(l_cmd, l_vid);
     }
     close(l_cmd);
@@ -549,9 +812,12 @@ int main() {
     test_iccoa_wire_and_handover();
     test_oem_replay_parity();
     test_launcher_media_triple_and_favorite_buttons();
+    test_priority_batch();
+    test_wire_limits_and_input_golden();
+    test_protobuf_rejections();
     test_carlife_pb_parity();
     test_runtime_config_loader();
     test_carlife_posix_tcp_loopback();
-    std::cout << "All 9 C++98 parity tests passed.\n";
+    std::cout << "All 12 C++98 parity tests passed.\n";
     return 0;
 }

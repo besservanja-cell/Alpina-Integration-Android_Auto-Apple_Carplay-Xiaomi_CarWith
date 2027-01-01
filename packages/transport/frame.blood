@@ -73,3 +73,38 @@ pub fn slice_checked(bytes: [u8], start: u64, len: u64) -> Vec<u8> fails { Trans
     out.push_bytes(bytes[start..(start + len)])
     out
 }
+
+/// An offset avoids moving the entire remaining stream for every small record.
+/// Keep room for the next bounded socket read completing a maximum-size record.
+pub struct FrameBuffer {
+    priv bytes: Vec<u8> = []
+    priv offset: u64 = 0
+}
+
+pub fn FrameBuffer.new() -> FrameBuffer { FrameBuffer {} }
+
+pub fn FrameBuffer.len(b: FrameBuffer) -> u64 { b.bytes.len() - b.offset }
+
+pub fn FrameBuffer.pending(b: FrameBuffer) -> [u8] from { b } {
+    b.bytes[b.offset..]
+}
+
+pub fn FrameBuffer.push(mut b: FrameBuffer, chunk: [u8], max_frame: u64) fails { TransportError } {
+    let limit = std.u64.saturating_add(max_frame, MAX_READ_CHUNK)
+    let n = b.len()
+    if chunk.len() > limit || n > limit - chunk.len() { fail .FrameTooLarge }
+    if b.offset != 0 && (b.offset >= n || b.bytes.len() > limit - chunk.len()) {
+        b.bytes.consume(b.offset)
+        b.offset = 0
+    }
+    b.bytes.push_bytes(chunk)
+}
+
+pub fn FrameBuffer.consume(mut b: FrameBuffer, count: u64) fails { TransportError } {
+    if count > b.len() { fail .TruncatedFrame }
+    b.offset += count
+    if b.offset == b.bytes.len() {
+        b.bytes.clear()
+        b.offset = 0
+    }
+}

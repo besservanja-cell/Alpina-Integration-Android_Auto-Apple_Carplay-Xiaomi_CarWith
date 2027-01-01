@@ -31,8 +31,7 @@ Action make_ignore_action() {
 
 LaunchOutcome try_launch(core::Session& session, const core::Hal& hal) {
     if (session.blocked() ||
-        session.state() == core::SessionState::Streaming ||
-        session.state() == core::SessionState::Disconnected) {
+        (session.state() != core::SessionState::Idle && session.state() != core::SessionState::Backgrounded)) {
         return LaunchOutcome::consumed();
     }
     session.dispatch(core::SessionEvent::project(), hal);
@@ -93,7 +92,7 @@ Action translate(const core::InputEvent& input, Navigation::Value mode) {
         case core::InputEventKind::FavoriteLong:
             return make_ignore_action();
     }
-    return make_key_action(Key::Back);
+    return make_ignore_action();
 }
 
 bool handle(core::Session& session,
@@ -132,7 +131,8 @@ Launcher::Launcher(const LauncherConfig& config)
     : config_(config),
       media_press_count_(0),
       last_media_ms_(0),
-      has_last_media_(false) {}
+      has_last_media_(false),
+      draining_(false) {}
 
 void Launcher::reset_media_counter() {
     media_press_count_ = 0;
@@ -169,9 +169,11 @@ LaunchOutcome Launcher::handle(core::Session& session,
             }
             return LaunchOutcome::consumed();
         }
-        if (config_.media_triple_press) {
-            uint64_t now = (hal.clock != NULL) ? hal.clock->monotonic_ms() : 0;
-            if (has_last_media_ && now >= last_media_ms_ &&
+        if (config_.media_triple_press && config_.media_press_interval_ms > 0 && hal.clock && !session.blocked() &&
+            (session.state() == core::SessionState::Idle || session.state() == core::SessionState::Backgrounded)) {
+            const uint64_t now = hal.clock->monotonic_ms();
+            if (has_last_media_ && now == last_media_ms_) return LaunchOutcome::consumed();
+            if (has_last_media_ && now > last_media_ms_ &&
                 (now - last_media_ms_) <= config_.media_press_interval_ms) {
                 ++media_press_count_;
             } else {
@@ -200,7 +202,8 @@ LaunchOutcome Launcher::handle(core::Session& session,
     }
     if (input.kind == core::InputEventKind::FavoriteLong) {
         reset_media_counter();
-        if (!is_valid_favorite(input.button)) {
+        if (!is_valid_favorite(input.button) ||
+            (input.button == 8 && (!config_.has_favorite_button || config_.favorite_button != 8))) {
             return LaunchOutcome::consumed();
         }
         if (session.state() == core::SessionState::Streaming &&
@@ -224,6 +227,35 @@ LaunchOutcome Launcher::handle(core::Session& session,
         return LaunchOutcome::forwarded(key);
     }
     return LaunchOutcome::consumed();
+}
+
+void Launcher::poll_batch(core::Session& session, const core::Hal& hal, core::IInputSource& source,
+                          Navigation::Value mode, std::vector<Key::Value>& keys) {
+    keys.clear();
+    core::InputEvent pending[64];
+    size_t count = 0;
+    // Discard stale shortcuts until a poll observes an empty input queue.
+    bool priority = draining_;
+    draining_ = false;
+    for (size_t i = 0; i < 64; ++i) {
+        core::InputEvent input;
+        if (!source.poll(input)) break;
+        if (input.kind == core::InputEventKind::Pdc || input.kind == core::InputEventKind::Reverse ||
+            input.kind == core::InputEventKind::Warning || input.kind == core::InputEventKind::Menu) {
+            handle(session, hal, input, mode);
+            priority = true;
+        } else pending[count++] = input;
+        if (i == 63) {
+            draining_ = true;
+            handle(session, hal, core::InputEvent::simple(core::InputEventKind::Menu), mode);
+            priority = true;
+        }
+    }
+    if (priority) return;
+    for (size_t i = 0; i < count; ++i) {
+        const LaunchOutcome result = handle(session, hal, pending[i], mode);
+        if (result.kind == LaunchOutcomeKind::ForwardedKey) keys.push_back(result.key);
+    }
 }
 
 } // namespace hmi

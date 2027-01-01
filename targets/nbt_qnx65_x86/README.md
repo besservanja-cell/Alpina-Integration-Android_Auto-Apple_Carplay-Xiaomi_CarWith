@@ -1,39 +1,40 @@
-# `targets/nbt_qnx65_x86` – Phase B Zielplattform (C++98)
+# C++98-Kern für das BMW NBT
 
-Zielverzeichnis für die Portierung auf das reale **BMW NBT / iDrive 4 (QNX SDP 6.5.0 auf 32-bit x86, GCC 4.4.2)** im Alpina B3 (2013) – Meilensteine **M7–M9** in [`docs/PLAN.md`](../../docs/PLAN.md).
+Das Ziel ist QNX SDP 6.5.0 auf 32-Bit-x86 mit GCC 4.4.2. Verifiziert sind Host-Builds einschließlich eines emulierten Linux-i386-Laufs. Der echte QNX-Build und die Fahrzeuganbindung stehen noch aus. Ein lokales Paket darf nicht als Fahrzeugsoftware installiert werden.
 
-## Umgesetzt in M8 (portabler C++98-Kern & Parity-Suite)
-Strikter **C++98-Standard** (`-std=c++98 -Wall -Wextra -Werror -pedantic`), 32-bit-sicher, ohne externe Abhängigkeiten – direkt passend für **QNX SDP 6.5.0 (`-V4.4.2,gcc_ntox86_cpp -lang-c++`)** laut `valinet/nbt-aacp`:
-- **`include/alpina/core.hpp` & `src/core.cpp`:** 1-zu-1-Portierung von `packages/core` (`SessionState`, `SessionEvent`, `InputEvent`, HAL-Interfaces `IDisplay`/`IAudioOut`/`IMicIn`/`IInputSource`/`IClock`/`ILog`, `Session::next`/`dispatch`/`present`/`play` mit sofortigem `PDC`/`Reverse`/`Warning`/`MENU`-Vorrang).
-- **`include/alpina/idrive_hmi.hpp` & `src/idrive_hmi.cpp`:** 1-zu-1-Portierung von `packages/idrive_hmi` (`Rotary`/`Dpad`, `translate`, `handle`, `poll`).
-- **`include/alpina/carwith.hpp` & `src/carwith.cpp`:** Gemeinsame iDrive-Pipeline (`InputMode`, auf `0..1279 × 0..479` geklemmter `Cursor`, native CarLife-4.0-HardKey-Codes `6`/`7`/`14`/`15`/`16`/`20–24`/`31`/`33`, `decode_pcm_i16`), exaktes Baidu-CarLife-4.0-Framing (8-Byte `>HHI`, 12-Byte `>III` `len/ts/msg_type`, Hex-IDs `0x18001..0x68008`) sowie ICCOA-CarLink-Wireless (`WifiHandover::validate`, `IccoaDecoder`, `encode_iccoa_input`).
-- **`include/alpina/carlife_pb.hpp` & `src/carlife_pb.cpp`:** Strikte C++98-Portierung von `packages/proto_carwith/carlife_pb.blood` (Varint/Field-Codec, `ProtocolVersion`, `VideoFormat`, `TouchPoint`, `CarHardKey`, `DeviceInfo`, `FeatureInt`-Map).
-- **`include/alpina/config.hpp` & `src/config.cpp`:** Laufzeit-JSON-Konfigurationsloader (`RuntimeConfig`) für [`config/alpina_b3_nbt.example.json`](../../config/alpina_b3_nbt.example.json); erzwingt Sicherheitsinvarianten (`pdc_reverse_camera_always_overrides == true`, `menu_key_returns_to_oem_idrive == true`, `favorite_button` in `1..8` oder `null`, gültige Display-Maße).
-- **`include/alpina/carlife_client.hpp` & `src/carlife_client.cpp`:** POSIX-TCP-CarLife-4.0-Probe (`connect_tcp_timed`, `select()`, behandelt `MD_PROTOCOL_MATCH`, `MD_INFO`, `MD_FEATURE_REQUEST`, `VIDEO_ENCODER_INIT_DONE`, `VIDEO_FRAME`, `VIDEO_HEARTBEAT` und drainiert beide Sockets sauber bei EOF; `QNXNTO` linkt gegen `socket`).
-- **`include/alpina/qnx_hal.hpp` & `src/qnx_hal_stub.cpp`:** QNX-6.5-HAL-Adapter-Stubs mit den belegten `HU_NBT`-Konstanten aus `valinet/nbt-aacp`:
-  - Video/Fenster: `/lib/libnmsdk.so`, `/lib/libKD.so` (`NvKdLaunch`), `/opt/sys/lib/libwal_nvidia.so` (`CNvVideoBase`/`INvVideo`, `VideoDecode` Methode 6, `WalHmiInterface::setZOrder`, Fenster `1024=EARLYVIDEO` / `1052=VIDEO`, Stream `-28`, Z-Order `64`/`256`/`300`) inkl. **`wal::WalListener`-Kamera-Interlock** (`set_oem_video_active`) gegen beobachtete Headunit-Resets bei unsicheren Stream-Übergängen.
-  - Audio: BMW Audiomanager / A2I `input_multich_0` (44,1 kHz, 16-bit, 8ch, gegated auf Quelle `0xF3` Online Entertainment; `input_stereo_1` `0xF6`, TTS-Interrupt `input_stereo_3` `0xB8`).
-  - Input/IPC: MOST-`nbt_knob`-Muster, `/fs/ram3/nbt-aa-native/input.fifo`, `700 ms` BackLong-Schwelle, `sensors.PDCStatus` (`1`/`2`), `/fs/ram3/nbt-aa-pdc`, `/fs/ram3/nbt-aa-gear` (`2`=Rückwärts), `/fs/ram3/nbt-aa-hidden` + POSIX-`clock_gettime(CLOCK_MONOTONIC)`.
-- **`include/alpina/replay.hpp`, `src/replay.cpp` & `src/main.cpp`:** CLI `alpina_carwith_nbt` (`--version`, `--config <json>`, `--replay <oem.json>`, `--probe-carlife [host] [--cmd-port P] [--video-port P] [--timeout-ms MS]`).
-- **`tests/parity_tests.cpp`:** 9 Parity-Tests inkl. CarLife-4.0-Media-Header-Byteprüfung (`>III`), nativer Rotary-Codes, 3× `MEDIA` / Favoritentasten `1–8`, Protobuf-Golden-Vector, JSON-Config-Sicherheitsprüfungen, POSIX-TCP-Loopback-Test (`fork()` + `waitpid()`), Z-Order-Wechsel, Kamera-Stream-Interlock, `0xF3`-Audio-Gating und vollständigem 19-Ereignis-Replay gegen `packages/nbt_sim/examples/oem.json` (identisch mit Blood `nbt_sim`).
-- **`cmake/toolchain-qnx65-x86.cmake`:** Cross-Compile-Toolchain-Vorlage für ein legitim installiertes QNX-6.5.0-SDP (`QNX_HOST`, `QNX_TARGET`, `-V4.4.2,gcc_ntox86_cpp -lang-c++`; Laufzeitlibs `-lsocket -lm -lusbdi`; optionale lokale HMI-Libs `/opt/hmi/lib/libAppFramework.A.so` & `libCoreFramework.A.so`, niemals committen).
-- **[`scripts/package_nbt_bundle.sh`](../../scripts/package_nbt_bundle.sh):** Erstellt das Deploy-Bundle mit deterministischer `SHA256SUMS`-Datei.
+## Host-Build und Tests unter Linux
 
-## Bauen & Prüfen (Linux-Host)
-```bash
+Im Repository-Stamm mit CMake, einem C++98-Compiler und Python 3.8+ für die zusätzlichen Loopback-Tests ausführen.
+
+```sh
 cmake -S targets/nbt_qnx65_x86 -B build/nbt_qnx65_x86 -DCMAKE_BUILD_TYPE=Release
 cmake --build build/nbt_qnx65_x86 -j
 ctest --test-dir build/nbt_qnx65_x86 --output-on-failure
 ./build/nbt_qnx65_x86/alpina_carwith_nbt --config config/alpina_b3_nbt.example.json
 ./build/nbt_qnx65_x86/alpina_carwith_nbt --replay packages/nbt_sim/examples/oem.json
-./scripts/package_nbt_bundle.sh build/nbt_qnx65_x86/alpina_carwith_nbt build/nbt_bundle
 ```
 
-## Noch offen vor dem Einsatz im Fahrzeug (M7–M9)
-- Legitimes QNX-6.5-SDP-Cross-Compile (`-DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-qnx65-x86.cmake`).
-- Anbindung der `#ifdef __QNXNTO__`-Stellen an `/lib/libnmsdk.so`, `/opt/sys/lib/libwal_nvidia.so`, BMW A2I / `MOST` (`nbt_knob`) und realen USB-/WLAN-Transport.
-- Offene Fahrzeugnachweise in [`docs/ZIELKLAERUNG.md`](../../docs/ZIELKLAERUNG.md) (`NEXT`/`HU_NBT`-Bestätigung, internes WLAN, autorisierter Transferweg).
+CMake fordert `-std=c++98 -Wall -Wextra -Werror -pedantic`. [Weitere Tests](../../tests/README.md) vergleichen beide CLIs. [USB-Test und lokales Bundle](../../scripts/README.md) sind separate Schritte.
 
-## Referenzprojekte
-- `valinet/nbt-aacp` (`docs/DECODER.md`, `docs/FORK-CHANGES.md`)
-- `JayJay3071/nbt-android-auto` (baut seit 8. Dezember 2026 auf Valentins Fork auf)
+## Was die CLI prüft
+
+- `--config` prüft eine reguläre UTF-8-JSON-Datei bis 64 KiB. Der [Parser](src/json.cpp) begrenzt Tiefe, Elemente und Ganzzahlen, erkennt doppelte Namen nach dem Decodieren und lehnt unbekannte Optionen ab. Die [Beispielkonfiguration](../../config/alpina_b3_nbt.example.json) verlangt `dual_auto` mit beiden Transporten, OEM-Vorrang und verifizierte Backups. Favoriten sind `1–8` oder `null`. Die Prüfung ändert weder Replay noch Probe.
+- `--replay` berechnet alle Prüfpunkte des [v1-Formats](../../packages/nbt_sim/README.md) mit der [Session](src/core.cpp) und dem [Launcher](src/idrive_hmi.cpp) neu. Dazu gehören Zeitgeber, OEM-Meldungen, Medienzähler, der Dreifachdruck auf MEDIA und die Favoriten.
+- `--probe-carlife [IPv4] [--cmd-port P] [--video-port P] [--timeout-ms MS]` verwendet standardmäßig `127.0.0.1`, `7240`, `8240` und ein Gesamtbudget von 5000 ms. Die [Probe](src/carlife_client.cpp) erwartet gültige CarLife-Nachrichten bis zum ersten IDR-Hinweis. [Socket-Code](src/probe_socket.cpp) behandelt nichtblockierendes Verbinden, teilweise Übertragung, EINTR, SIGPIPE und EOF. [Wire](src/carwith.cpp) und [Protobuf](src/carlife_pb.cpp) begrenzen fremde Daten. Die Probe decodiert kein Bild, bedient weder Audio noch Eingaben und bricht bei erkannten Schutzanforderungen ab.
+
+## BMW-HAL und Hardwaregrenzen
+
+[HAL-Schnittstellen](include/alpina/qnx_hal.hpp) und [Stub](src/qnx_hal_stub.cpp) simulieren die Freigabe. Bei unbekanntem, ungültigem oder aktivem Kamera-Status bleibt BMW sichtbar. Erst eine Meldung „inaktiv“ und eine neue Anzeigeauswahl erlauben Projektion. Das Modell verwendet die Z-Werte 64 für Projektion, 256 für iDrive und 300 hinter dem OEM-Popup. Der Audio-Stub akzeptiert nur bei freigegebenem Bild und aktiver A2I-Quelle `0xF3` ausgerichtetes Stereo-PCM mit 44,1 kHz und 16 Bit.
+
+`wal::WalListener`, MOST, BMW-Audiomanager, tatsächliche A2I-Kanäle, Decodierung, Mikrofon und Fahrzeugtransporte sind nicht angebunden. Die Konstanten orientieren sich an `valinet/nbt-aacp` und `JayJay3071/nbt-android-auto`. Für das konkrete Fahrzeug fehlen die [M7-Nachweise](../../docs/ZIELKLAERUNG.md).
+
+## Vorgesehener Cross-Build
+
+Nur in einer lizenzierten SDP-Umgebung mit gesetztem `QNX_HOST` und `QNX_TARGET`. Die [Toolchain](cmake/toolchain-qnx65-x86.cmake) verwendet `qcc -V4.4.2,gcc_ntox86_cpp -lang-c++` und die x86-Archivwerkzeuge. CMake prüft den 32-Bit-Zieltyp und bindet `socket` für QNX ein.
+
+```sh
+cmake -S targets/nbt_qnx65_x86 -B build/qnx65-cross \
+  -DCMAKE_TOOLCHAIN_FILE="$PWD/targets/nbt_qnx65_x86/cmake/toolchain-qnx65-x86.cmake" \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build build/qnx65-cross
+```

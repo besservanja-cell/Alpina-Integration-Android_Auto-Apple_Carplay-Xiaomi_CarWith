@@ -252,3 +252,28 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
 **Nächster Schritt (nur mit echter Hardware prüfbar):**
 - 5-Schritte-Read-Only-Check am Fahrzeug (`iDrive` + `OBDLink CX` gemäß [`docs/ZIELKLAERUNG.md`](ZIELKLAERUNG.md)).
 - Realer USB-/ADB-Laptop-Test mit dem **Xiaomi 18 Pro Max (`4.0.36.0.XEOCNXM.D02`)** via `scripts/carwith_adb_forward.sh` und `alpina_carwith_nbt --probe-carlife` (ohne Umgehung von CarWith-Authentifizierung/Verschlüsselung).
+
+---
+
+## 2027-01-01 – OpenAI Codex · Review von CarWith, OEM-Vorrang und Rücksicherung
+
+**Ausgangspunkt.** `origin/main` wechselte im Verlauf von `6e747bc` auf `5dbb0ea`. Beide Commits hatten denselben Git-Dateibaum. Die Review setzt auf `5dbb0ea` auf. Frühere Meilensteineinträge beschreiben den jeweiligen damaligen Stand. Die [Prüfanleitung](../tests/README.md) und die [Grenzen des CarLife-Profils](protocols/XIAOMI_CARWITH.md) sind aktualisiert.
+
+- **Hoch.** ASan reproduzierte schon mit der Beispielkonfiguration einen Zugriff über einen ungültig gewordenen `strtoul`-Endzeiger in `config.cpp`. Ein begrenzter JSON-Parser prüft jetzt Typen, UTF-8, Escapes, Zahlen und doppelte Namen. Unsichere Konfigurationen werden vollständig verworfen.
+- **Hoch.** Verspätete Startsignale konnten eine abgebrochene Vordergrundanforderung erneuern. Session und Launcher priorisieren MENU, PDC, Rückfahrt und Warnung auch während des Handshakes und bei Eingabestau. Der HAL-Stub sperrt Bild und Ton bei unbekanntem Kamerastatus und verlangt für Audio zusätzlich Quelle `0xF3`.
+- **Hoch.** Backup- und Rollback-Pfade waren zu weit gefasst. Der lesende Dienst ist getrennt. Schreibzugriffe und manuelle Rücksicherung erfordern ausdrückliche Freigabe, exakte Pfadabdeckung, passende Softwareversion und geprüfte Dateistände. Der Mock vergleicht und schreibt atomar. Bei einem Fehler werden bestätigte Änderungen rückwärts geprüft und rückgängig gemacht. Fremde Änderungen bleiben erhalten.
+- **Mittel.** Die CarLife-Session nutzte den Protobuf-Codec nur unvollständig. Beide Sprachen prüfen Header, Kanal, Längen, Status, Geräteangaben, Features und Encoderantwort. Heartbeat ab bestätigter Version. Die Probe verlangt zusätzlich ein plausibles IDR-NAL. Schutzanforderungen führen zum Abbruch. TCP behandelt kurze Übertragung, EINTR, SIGPIPE, EOF, Zeitbudget und Ressourcenfreigabe.
+- **Mittel.** Das C++-Replay berechnet nun die Prüfpunkte selbst. Beide Launcher prüfen die Grenze von 750 ms pro MEDIA-Abstand, Zeitrücklauf und Favoriten. Standard `6`, live `1–7`, Sportanzeigen auf `8` bleiben ohne ausdrückliche Konfiguration frei. ADB schützt fremde Weiterleitungen. Das lokale Bundle wird vor der Veröffentlichung geprüft.
+
+| Verifikation auf Linux | Ergebnis |
+| --- | --- |
+| Blood `0.0.29` (`#60aab0c7`), `--frozen check`, Test ohne Verdict-Cache und Lint | 82/82 bestanden, 0 Lint-Befunde |
+| `nbt_sim` gebaut und `oem.json --headless`, C++98-Replay | Beide 19 Ereignisse, 464 Frames und 928 Pakete |
+| GCC Release mit `-std=c++98 -Wall -Wextra -Werror -pedantic`, CTest, `--config` | 3/3 Gruppen, darunter 34 TCP- und 12 CLI-Fälle. `dual_auto` und OEM-Sperren aktiv |
+| Vergleich Blood und C++98 | 1 631 gemeinsame Wire-/Protobuf-Fälle und 77 Replay-Fälle bestanden |
+| Clang 19 ASan + UBSan mit Leak-Prüfung, separat MSan mit instrumentierter libc++ und libc++abi, portabler SIGPIPE-Pfad | Je 3/3 Gruppen sowie Config und Replay bestanden |
+| Linux i386 unter QEMU | 1/1 Paritätsgruppe, Config und Replay bestanden |
+| ShellCheck, ADB-Mock, Bundle, `sha256sum -c SHA256SUMS` | Bestanden, beide Dateien stimmen überein |
+| Git | `docs/research/` unverändert. Keine Build- oder Cache-Dateien im Commit. |
+
+**Nächste Nachweise.** Am stehenden Fahrzeug über iDrive `NEXT` und mit OBDLink CX lesend `HU_NBT` prüfen. Keine Codierung oder Installation. Am Laptop den [autorisierten USB-Test](../scripts/README.md) mit dem Xiaomi 18 Pro Max durchführen. `nbt_sim` ist offline. Die Zwei-Port-Probe prüft Steuerung und Videokopf. Echte Bild- und Tonausgabe, Mikrofon, Wireless-Handover und BMW-WAL/MOST/A2I sind offen. Kein QNX-SDP verfügbar, die Toolchain verweigert einen Build ohne SDK wie vorgesehen. M4 und M5 bleiben zurückgestellt.

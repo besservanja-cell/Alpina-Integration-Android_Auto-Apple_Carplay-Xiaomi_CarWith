@@ -44,7 +44,6 @@ test "memory link supports deterministic round-trip and error injection" {
         MemoryControl.push_chunk(.Tcp(1), [10, 20])
         MemoryControl.push_eof()
         assert Link.read()? == .Data(Chunk { route: .Tcp(1), bytes: [10, 20] })
-        assert Link.read()? == .Eof
 
         Link.write(.Tcp(2), [30, 40, 50])?
         let sent = MemoryControl.take_outbound()
@@ -56,6 +55,13 @@ test "memory link supports deterministic round-trip and error injection" {
         MemoryControl.fail_next_write(.LinkLost)
         assert (try Link.write(.Tcp(1), [1])).err() == .Some(.LinkLost)
 
+        assert Link.read()? == .Eof
+        MemoryControl.push_chunk(.Tcp(2), [123])
+        assert Link.read()? == .Eof
+        assert (try Link.write(.Tcp(1), [1])).err() == .Some(.Closed)
+        Link.close()
+        Link.open(.ForwardedTcp, 2)?
+        assert Link.read()? == .Pending
         Link.close()
         assert !MemoryControl.is_open()
         assert (try Link.read()).err() == .Some(.Closed)

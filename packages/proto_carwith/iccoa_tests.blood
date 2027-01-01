@@ -222,7 +222,7 @@ test "iccoa wireless session streams over wifi tcp, handles input, heartbeat, an
             assert IccoaBoardProbe.stats().screen == .Projection
 
             // Phone sends H.264 video chunk + media PCM + TTS PCM + heartbeat.
-            let v_payload = encode_iccoa_media(16, [0x00, 0x00, 0x00, 0x01, 0x65])?
+            let v_payload = encode_iccoa_media(16, [0x00, 0x00, 0x00, 0x01, 0x65, 0x88])?
             let m_payload = encode_iccoa_media(32, iccoa_encode_pcm_le_i16([100, -200, 300, -400]))?
             let t_payload = encode_iccoa_media(48, iccoa_encode_pcm_le_i16([50, -50]))?
             std.sys.Net.send(phone, encode_iccoa_frame(.VideoStream, 0, v_payload)?)?
@@ -284,6 +284,8 @@ test "iccoa oem override pauses during handshake and streaming and resumes only 
             // PDC fires while handshaking; SessionStart must land in Backgrounded and send SessionPause.
             IccoaInputQueue.push(.Pdc(true))
             std.sys.Net.send(phone, encode_iccoa_frame(.AuthAck, 0, encode_auth_session(0xAABBCCDD))?)?
+            let ack = encode_feature_pairs([("display", "1280x480")])?
+            std.sys.Net.send(phone, encode_iccoa_frame(.CapabilityAck, 0, ack)?)?
             std.sys.Net.send(phone, encode_iccoa_frame(.SessionStart, 0, [])?)?
             rx.poll_and_step()
             assert rx.stage == .Ready
@@ -363,5 +365,97 @@ test "iccoa handover timeout, wifi failure, and invalid handover fall back clean
         assert rx.session.state() == .Idle
         assert !transport.MockWirelessControl.wifi_active()
         assert rx.last_error == .Some("Invalid Wi-Fi handover metadata received over BLE/BT")
+    }
+}
+
+test "synthetic wireless session denies missing, repeated, mismatched or malformed acknowledgements" {
+    provide { transport.MockWireless, transport.MemoryLink, IccoaFakeBoard, IccoaFakeInput } {
+        let rx = IccoaReceiver.new(iccoa_test_config(), .HardKey, .Rotary, iccoa_test_key())
+        let auth = encode_iccoa_frame(.AuthAck, 0, encode_auth_session(0xAABBCCDD))?
+        let cap = encode_iccoa_frame(.CapabilityAck, 0, encode_feature_pairs([("display", "1280x480")])?)?
+        let start = encode_iccoa_frame(.SessionStart, 0, [])?
+        let wrong = encode_iccoa_frame(.AuthAck, 0, encode_auth_session(42))?
+        let bad: Vec<Vec<u8>> = [start.clone(), cap.clone(), wrong, encode_iccoa_frame(.VideoStream, 0, [])?]
+        let after_auth: Vec<Vec<u8>> = [
+            start.clone(), auth.clone(),
+            encode_iccoa_frame(.CapabilityAck, 0, [0,0])?,
+            encode_iccoa_frame(.CapabilityAck, 0, encode_feature_pairs([("display", "1280x720")])?)?,
+        ]
+        for step in after_auth {
+            let packet = auth.clone()
+            packet.push_bytes(step)
+            bad.push(packet)
+        }
+        let after_cap: Vec<Vec<u8>> = [
+            cap.clone(), encode_iccoa_frame(.SessionStart, 1, [])?, encode_iccoa_frame(.SessionStart, 0, [1])?,
+        ]
+        for step in after_cap {
+            let packet = auth.clone()
+            packet.push_bytes(cap)
+            packet.push_bytes(step)
+            bad.push(packet)
+        }
+        for packet in bad {
+            rx.start()
+            rx.start()
+            assert rx.stage == .Advertising
+            transport.MockWirelessControl.queue_handover(iccoa_test_handover(9203))
+            rx.poll_and_step()
+            assert rx.stage == .Handshaking
+            transport.MemoryControl.push_chunk(.Tcp(1), packet.clone())
+            rx.poll_and_step()
+            assert rx.stage == .Idle && rx.session.state() == .Idle && rx.last_error.is_some()
+            assert !transport.MockWirelessControl.wifi_active() && !transport.MemoryControl.is_open()
+            assert IccoaBoardProbe.stats().screen == .Oem && rx.phone_caps.len() == 0
+        }
+        assert (try encode_feature_pairs([("x","a"),("x","b")])).err() == .Some(.InvalidHeader)
+        assert (try decode_touch_click([5,0,0,1])).err() == .Some(.InvalidHeader)
+    }
+}
+
+test "wireless launcher holds survive timeouts, malformed media and reconnect" {
+    provide { transport.MockWireless, transport.MemoryLink, IccoaFakeBoard, IccoaFakeInput } {
+        let rx = IccoaReceiver.new(iccoa_test_config(), .HardKey, .Rotary, iccoa_test_key())
+        IccoaInputQueue.push(.FavoriteShort(6))
+        rx.poll_and_step()
+        assert rx.stage == .Advertising
+        transport.MockWirelessControl.queue_handover(iccoa_test_handover(9203))
+        rx.poll_and_step()
+        IccoaInputQueue.push(.Warning(true))
+        IccoaBoardProbe.advance_ms(3000)
+        rx.poll_and_step()
+        assert rx.stage == .Idle && rx.session.warning_active()
+        assert !transport.MemoryControl.is_open() && !transport.MockWirelessControl.wifi_active()
+        rx.start()
+        assert rx.stage == .Idle
+        IccoaInputQueue.push(.Warning(false))
+        rx.poll_and_step()
+        rx.start()
+        transport.MockWirelessControl.queue_handover(iccoa_test_handover(9203))
+        rx.poll_and_step()
+        let ack = encode_iccoa_frame(.AuthAck, 0, encode_auth_session(0xAABBCCDD))?
+        ack.push_bytes(encode_iccoa_frame(.CapabilityAck, 0, encode_feature_pairs([("display","1280x480")])?)?)
+        ack.push_bytes(encode_iccoa_frame(.SessionStart, 0, [])?)
+        transport.MemoryControl.push_chunk(.Tcp(1), ack)
+        rx.poll_and_step()
+        assert rx.session.state() == .Streaming
+        let _ = transport.MemoryControl.take_outbound()
+        let frame = encode_iccoa_frame(.VideoStream, 0, encode_iccoa_media(100, [0,0,1,0x65,0x88])?)?
+        transport.MemoryControl.push_chunk(.Tcp(1), frame[0..15].to_vec())
+        IccoaInputQueue.push(.Press)
+        IccoaInputQueue.push(.Menu)
+        rx.poll_and_step()
+        assert rx.session.state() == .Backgrounded
+        assert transport.MemoryControl.take_outbound().len() == 1
+        IccoaInputQueue.push(.FavoriteShort(6))
+        transport.MemoryControl.push_chunk(.Tcp(1), frame[15..].to_vec())
+        rx.poll_and_step()
+        assert rx.session.state() == .Streaming && IccoaBoardProbe.stats().video_frames == 0
+        let invalid = encode_iccoa_frame(.MediaAudioStream, 0, encode_iccoa_media(1, [1,2])?)?
+        transport.MemoryControl.push_chunk(.Tcp(1), invalid)
+        rx.poll_and_step()
+        assert rx.stage == .Idle && rx.last_error.is_some()
+        assert !transport.MemoryControl.is_open() && !transport.MockWirelessControl.wifi_active()
+        assert IccoaBoardProbe.stats().audio == .Oem && IccoaBoardProbe.stats().screen == .Oem
     }
 }

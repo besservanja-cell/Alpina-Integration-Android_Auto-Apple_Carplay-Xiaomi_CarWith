@@ -10,12 +10,16 @@
 | MENU | Sofort zurück zu BMW |
 | PDC, Rückwärtsgang, Warnung | BMW hat Vorrang, bis alle Sperren aufgehoben sind und die Projektion erneut angefordert wird |
 | MEDIA, TEL, NAV | Medien, Telefon, Navigation (außerhalb `Streaming`: **3× `MEDIA` schnell** = Projektion öffnen) |
-| Favoritentasten `1–8` | Konfigurierbarer Shortcut über [`Launcher`](launcher.blood) (Standard **`6`**, lässt z. B. **`8`** für Sportanzeigen unberührt); langes Drücken einer Taste `1–8` während `Streaming` programmiert sie live um |
+| Favoritentasten `1–8` | Standardmäßig startet `6`. `8` bleibt für BMW-Sportanzeigen frei, außer wenn ausdrücklich konfiguriert. |
 | Lenkrad | Voriger Titel, nächster Titel, Sprachsteuerung |
 
-## Konfigurierbarer Starter (`launcher.blood`)
-- **3× `MEDIA`** innerhalb von `750 ms` (Abstand je Klick) startet/setzt die Projektion fort; `PDC`/`Reverse`/`Warning`/`MENU` setzen den Klickzähler sofort zurück.
-- **BMW-Favoritentasten `1–8`** (`FavoriteShort` / `FavoriteLong`): Standardtaste **`6`**. Kurzer oder langer Druck öffnet CarWith; ein langer Druck während `Streaming` legt die gewählte Taste neu fest (wie bei den BMW-Sportanzeigen auf Taste **`8`**). Unbelegte Tasten bleiben unangetastet.
+## Konfigurierbarer Starter
+
+Der [Launcher](launcher.blood) erkennt in `Idle` und `Backgrounded` drei aufeinanderfolgende MEDIA-Ereignisse im Abstand von jeweils 1 bis 750 ms. Gleiche Zeitstempel zählen einmal. Bei Zeitrücklauf, Überlauf oder Überschreiten des Intervalls beginnt die Folge neu. Andere Tasten und OEM-Signale löschen die Folge. Während `Streaming` wird MEDIA zur Medientaste des Telefons.
+
+`FavoriteShort` und `FavoriteLong` akzeptieren `1–8`, `null` in der Konfiguration deaktiviert die aktuelle Zuordnung. Während `Streaming` belegt langes Drücken von `1–7` die Taste live neu, sofern erlaubt. Die Belegung gilt im Speicher. Die BMW-Favoriten werden nicht programmiert. Ein späterer Fahrzeugadapter muss ungenutzte Tasten wie `8` dem BMW-System überlassen.
+
+`Launcher.poll_batch` liest pro Durchlauf höchstens 64 Ereignisse. PDC, Rückfahrkamera, Warnung oder MENU unterdrücken gleichzeitig empfangene Tasten. Bei voller Warteschlange kehrt die Anzeige vorsorglich zu BMW zurück. Sensormeldungen bleiben wirksam, alte Tasten werden bis zur ersten leeren Abfrage verworfen.
 
 ## Verifikation
 

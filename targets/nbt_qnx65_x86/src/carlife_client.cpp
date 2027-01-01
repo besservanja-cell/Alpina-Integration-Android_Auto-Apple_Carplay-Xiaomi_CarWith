@@ -1,277 +1,251 @@
 #include "alpina/carlife_client.hpp"
-
-#include <arpa/inet.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <sys/select.h>
-#include <sys/socket.h>
+#include "probe_socket.hpp"
 #include <time.h>
-#include <unistd.h>
-#include <cstring>
-#include <vector>
 
 namespace alpina {
 namespace carlife_client {
-
 namespace {
 
-uint64_t monotonic_ms() {
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
-        return 0;
-    }
-    return static_cast<uint64_t>(ts.tv_sec) * static_cast<uint64_t>(1000) +
-           static_cast<uint64_t>(ts.tv_nsec) / static_cast<uint64_t>(1000000);
+typedef std::vector<uint8_t> Bytes;
+typedef carwith::CarLifeMsgType Msg;
+typedef carwith::WireError Error;
+
+size_t marker(const Bytes& bytes, size_t at) {
+    for (; bytes.size() - at >= 3; ++at)
+        if (bytes[at] == 0 && bytes[at + 1] == 0 && bytes[at + 2] == 1) return at;
+    return bytes.size();
 }
 
-void close_quiet(int& fd) {
-    if (fd >= 0) {
-        close(fd);
-        fd = -1;
+// Only inspect Annex B record boundaries and NAL headers. No slice decoding.
+// Match the Blood video lane: discard late records, account for parameter sets
+// in the next access unit and wait for an IDR after a new foreground grant.
+class VideoProbe {
+public:
+    VideoProbe() : have_time_(false), last_(0), prefix_(0) {}
+    bool accept(const carwith::WireFrame& frame, bool& found) {
+        found = false;
+        if (frame.msg_type == Msg::VideoHeartbeat) return frame.payload.empty();
+        if (frame.msg_type != Msg::VideoData) return false;
+        const uint32_t stamp = frame.timestamp_ms;
+        if (have_time_ && static_cast<uint32_t>(stamp - last_) >= 0x80000000UL) return true;
+        have_time_ = true;
+        last_ = stamp;
+        const Bytes& bytes = frame.payload;
+        size_t pos = marker(bytes, 0);
+        if (pos == bytes.size() || pos > 1 || (pos == 1 && bytes[0] != 0)) return false;
+        bool picture = false, idr = false;
+        size_t count = 0;
+        while (pos < bytes.size()) {
+            const size_t start = pos + 3;
+            if (start >= bytes.size() || ++count > 1024) return false;
+            pos = marker(bytes, start);
+            size_t end = pos;
+            if (pos < bytes.size() && end > start && bytes[end - 1] == 0) --end;
+            if (end - start < 2) return false;
+            const uint8_t kind = bytes[start] & 31;
+            if ((bytes[start] & 128) || !kind || kind > 12 || (kind == 9 && picture)) return false;
+            if (kind <= 5) picture = true;
+            if (kind == 5) idr = true;
+        }
+        if (!picture) {
+            if (bytes.size() > 65536 - prefix_) return false;
+            prefix_ += bytes.size();
+        }
+        if (idr && bytes.size() > carwith::MAX_MEDIA_PAYLOAD - prefix_) return false;
+        found = idr;
+        return true;
     }
-}
+private:
+    bool have_time_;
+    uint32_t last_;
+    size_t prefix_;
+};
 
-bool send_all(int fd, const std::vector<uint8_t>& buf) {
-    size_t sent = 0;
-    while (sent < buf.size()) {
-        ssize_t n = send(fd, &buf[sent], buf.size() - sent, 0);
-        if (n < 0) {
-            if (errno == EINTR) continue;
+class Probe {
+public:
+    Probe(const CarLifeProbeConfig& cfg, CarLifeProbeReport& report, std::string& error)
+        : cfg_(cfg), report_(report), error_(error), commands_(carwith::CarLifeChannel::Cmd),
+          media_(carwith::CarLifeChannel::Video), features_(false), next_heartbeat_(0) {}
+
+    bool run() {
+        if (!cfg_.cmd_port || !cfg_.video_port || cfg_.cmd_port == cfg_.video_port ||
+            !cfg_.timeout_ms || cfg_.timeout_ms > MAX_PROBE_TIMEOUT_MS || !cfg_.prefer_exact_resolution ||
+            cfg_.width != carwith::NBT_WIDTH || cfg_.height != carwith::NBT_HEIGHT ||
+            (cfg_.fps != 30 && cfg_.fps != carwith::NBT_FPS))
+            return reject("invalid CarLife probe configuration");
+        if (!limit_.start(cfg_.timeout_ms, error_)) return false;
+        if (!cmd_.connect_to(cfg_.host, cfg_.cmd_port, limit_, error_)) {
+            error_ = "command channel: " + error_;
             return false;
         }
-        if (n == 0) return false;
-        sent += static_cast<size_t>(n);
+        if (!video_.connect_to(cfg_.host, cfg_.video_port, limit_, error_)) {
+            error_ = "video channel: " + error_;
+            return false;
+        }
+        report_.connected = true;
+        Bytes version;
+        carlife_pb::pb_encode_protocol_version(carlife_pb::ProtocolVersion(4, 1), version);
+        if (!send_command(Msg::ProtocolVersion, version)) return false;
+        next_heartbeat_ = limit_.expires;
+        while (!report_.video_frames_received) {
+            bool command_ready = false, video_ready = false;
+            if (!io::wait_readable(cmd_, video_, limit_, next_heartbeat_, command_ready, video_ready, error_))
+                return false;
+            if (command_ready && !receive(cmd_, commands_, true)) return false;
+            if (video_ready && !receive(video_, media_, false)) return false;
+            uint64_t now = 0;
+            if (!limit_.remaining(now, error_)) return false;
+            if (!report_.video_frames_received && now >= next_heartbeat_) {
+                Bytes bytes;
+                // CarWith HU heartbeat timestamps are seconds, unlike media PTS.
+                const time_t seconds = time(NULL);
+                if (seconds == static_cast<time_t>(-1)) return reject("heartbeat clock failed");
+                if (carwith::encode_media(Msg::VideoHeartbeat, static_cast<uint32_t>(seconds),
+                                          Bytes(), bytes) != Error::None) return reject("invalid heartbeat");
+                if (!video_.send_all(bytes, limit_, error_)) return false;
+                schedule_heartbeat(now);
+            }
+        }
+        report_.status_note = "CarLife version, display and Annex B IDR header verified (no decode)";
+        return true;
     }
-    return true;
-}
 
-bool send_ctrl_frame(int fd, carwith::CarLifeMsgType::Value msg_type, const std::vector<uint8_t>& payload) {
-    std::vector<uint8_t> frame;
-    if (carwith::encode_ctrl(msg_type, payload, frame) != carwith::WireError::None) {
+private:
+    const CarLifeProbeConfig& cfg_;
+    CarLifeProbeReport& report_;
+    std::string& error_;
+    io::Deadline limit_;
+    io::Socket cmd_, video_;
+    carwith::ChannelDecoder commands_, media_;
+    VideoProbe video_probe_;
+    bool features_;
+    uint64_t next_heartbeat_;
+
+    void schedule_heartbeat(uint64_t now) {
+        next_heartbeat_ = limit_.expires - now > 1000 ? now + 1000 : limit_.expires;
+    }
+
+    bool reject(const char* reason) {
+        error_ = reason;
         return false;
     }
-    return send_all(fd, frame);
-}
 
-int connect_tcp_timed(const std::string& host, uint16_t port, uint32_t timeout_ms) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) {
-        return -1;
-    }
-    struct sockaddr_in addr;
-    std::memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    if (inet_pton(AF_INET, host.c_str(), &addr.sin_addr) != 1) {
-        close_quiet(fd);
-        return -1;
+    bool send_command(Msg::Value type, const Bytes& payload) {
+        Bytes frame;
+        if (carwith::encode_ctrl(type, payload, frame) != Error::None) return reject("command encoding failed");
+        return cmd_.send_all(frame, limit_, error_);
     }
 
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags >= 0) {
-        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-    }
-
-    int rc = connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr));
-    if (rc < 0 && errno != EINPROGRESS) {
-        close_quiet(fd);
-        return -1;
-    }
-    if (rc < 0) {
-        fd_set wfds;
-        FD_ZERO(&wfds);
-        FD_SET(fd, &wfds);
-        struct timeval tv;
-        tv.tv_sec = static_cast<time_t>(timeout_ms / 1000);
-        tv.tv_usec = static_cast<suseconds_t>((timeout_ms % 1000) * 1000);
-        rc = select(fd + 1, NULL, &wfds, NULL, &tv);
-        if (rc <= 0) {
-            close_quiet(fd);
-            return -1;
+    bool negotiate_features(const Bytes& body) {
+        std::vector<carlife_pb::FeatureInt> features;
+        if (!body.empty()) {
+            if (carlife_pb::pb_decode_feature_map(body, features) != Error::None)
+                return reject("invalid feature request");
+            for (size_t i = 0; i < features.size(); ++i) {
+                if (features[i].key == "CONTENT_ENCRYPTION" && features[i].value != 0)
+                    return reject("phone requires protected media; stopping before encryption");
+            }
+            features.clear();
         }
-        int so_err = 0;
-        socklen_t len = sizeof(so_err);
-        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &len) < 0 || so_err != 0) {
-            close_quiet(fd);
-            return -1;
+        features.push_back(carlife_pb::FeatureInt("DISABLE_RESOLUTION_OPTION", 1));
+        Bytes response;
+        if (carlife_pb::pb_encode_feature_map(features, response) != Error::None)
+            return reject("feature encoding failed");
+        if (!send_command(Msg::FeatureConfigResponse, response)) return false;
+        features_ = true;
+        return true;
+    }
+
+    bool command(const carwith::WireFrame& frame) {
+        const Msg::Value type = frame.msg_type;
+        const Bytes& body = frame.payload;
+        if (type == Msg::AuthResponse || type == Msg::AuthResult || type == Msg::KeyRequest ||
+            type == Msg::EncryptionSetup || type == Msg::EncryptionReady)
+            return reject("phone requires authentication or encryption; unsupported, stopping");
+        if (type == Msg::MdBackground || type == Msg::ReturnToCar)
+            return reject("phone returned to OEM; probe stopped");
+        if (type == Msg::MdForeground) return true; // never grants local foreground
+        Bytes payload;
+        if (!report_.version_matched) {
+            if (type != Msg::ProtocolVersionMatch ||
+                carlife_pb::pb_version_matched(body, report_.version_matched) != Error::None)
+                return reject("invalid protocol match");
+            if (!report_.version_matched) return reject("phone rejected protocol version");
+            carlife_pb::pb_host_statistics(payload);
+            if (!send_command(Msg::HuStatistics, payload)) return false;
+            uint64_t now = 0;
+            if (!limit_.remaining(now, error_)) return false;
+            schedule_heartbeat(now);
+            return true;
+        }
+        if (!report_.md_info_received || !features_) {
+            if (type == Msg::MdInfo && !report_.md_info_received) {
+                if (carlife_pb::pb_decode_device_info(body, report_.device_info) != Error::None)
+                    return reject("invalid phone device info");
+                carlife_pb::pb_encode_device_info(carlife_pb::DeviceInfo("HU_NBT", "AlpinaB3", "CarWith"), payload);
+                if (!send_command(Msg::HuInfo, payload)) return false;
+                report_.md_info_received = true;
+            } else if (type == Msg::FeatureConfigRequest && !features_) {
+                if (!negotiate_features(body)) return false;
+            } else return reject("unexpected or duplicate handshake command");
+            if (!features_ || !report_.md_info_received) return true;
+            carlife_pb::pb_encode_video_format(carlife_pb::VideoFormat(cfg_.width, cfg_.height, cfg_.fps), payload);
+            return send_command(Msg::VideoEncoderInit, payload);
+        }
+        if (type != Msg::VideoEncoderInitDone || report_.video_init_done)
+            return reject("unexpected command during video negotiation");
+        carlife_pb::VideoFormat fmt;
+        if (carlife_pb::pb_decode_video_format(body, fmt) != Error::None ||
+            fmt.width != cfg_.width || fmt.height != cfg_.height || (fmt.fps != 30 && fmt.fps != cfg_.fps))
+            return reject("unsupported video format for NBT");
+        if (!send_command(Msg::VideoEncoderStart, Bytes())) return false;
+        report_.negotiated_video = fmt;
+        report_.video_init_done = true;
+        return true;
+    }
+
+    bool receive(io::Socket& socket, carwith::ChannelDecoder& decoder, bool control) {
+        uint8_t data[8192];
+        size_t count = 0;
+        bool retry = false;
+        if (!socket.receive(data, sizeof(data), count, retry, error_)) return false;
+        if (retry) return true;
+        if (!count) {
+            if (decoder.buffered_len()) return reject(control ? "truncated command at EOF" : "truncated video at EOF");
+            if (!control || !report_.video_init_done) return reject("unexpected EOF before handshake and video");
+            // The independent video socket may still contain a multi-read IDR.
+            socket.close_now();
+            return true;
+        }
+        if (!control && !report_.video_init_done) return reject("video before encoder acknowledgement");
+        if (decoder.push(data, count) != Error::None) return reject("CarLife receive buffer exceeded");
+        for (;;) {
+            bool has_frame = false;
+            carwith::WireFrame frame;
+            if (decoder.next_frame(has_frame, frame) != Error::None)
+                return reject(control ? "invalid command frame" : "invalid video frame");
+            if (!has_frame) return true;
+            if (control) {
+                if (!command(frame)) return false;
+            } else {
+                bool found = false;
+                if (!video_probe_.accept(frame, found)) return reject("invalid Annex B video or heartbeat");
+                if (found) {
+                    ++report_.video_frames_received;
+                    return true;
+                }
+            }
         }
     }
-    if (flags >= 0) {
-        fcntl(fd, F_SETFL, flags);
-    }
-    return fd;
-}
+};
 
 } // namespace
 
-bool run_carlife_probe(const CarLifeProbeConfig& cfg, CarLifeProbeReport& out_report, std::string& out_error) {
-    out_report = CarLifeProbeReport();
-
-    int cmd_fd = connect_tcp_timed(cfg.host, cfg.cmd_port, cfg.timeout_ms);
-    if (cmd_fd < 0) {
-        out_error = "failed to connect CarLife command port";
-        return false;
-    }
-    int vid_fd = connect_tcp_timed(cfg.host, cfg.video_port, cfg.timeout_ms);
-    if (vid_fd < 0) {
-        close_quiet(cmd_fd);
-        out_error = "failed to connect CarLife video port";
-        return false;
-    }
-    out_report.connected = true;
-
-    std::vector<uint8_t> ver_pb;
-    carlife_pb::pb_encode_protocol_version(carlife_pb::ProtocolVersion(4, 1), ver_pb);
-    if (!send_ctrl_frame(cmd_fd, carwith::CarLifeMsgType::ProtocolVersion, ver_pb)) {
-        close_quiet(cmd_fd);
-        close_quiet(vid_fd);
-        out_error = "failed to send HU_PROTOCOL_VERSION";
-        return false;
-    }
-
-    carwith::ChannelDecoder cmd_dec(carwith::CarLifeChannel::Cmd);
-    carwith::ChannelDecoder vid_dec(carwith::CarLifeChannel::Video);
-    uint64_t deadline = monotonic_ms() + static_cast<uint64_t>(cfg.timeout_ms);
-    bool feature_sent = false;
-    bool video_init_sent = false;
-    uint8_t rx_buf[8192];
-
-    while (monotonic_ms() < deadline && out_report.video_frames_received == 0) {
-        uint64_t now = monotonic_ms();
-        uint64_t rem = (deadline > now) ? (deadline - now) : 0;
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(cmd_fd, &rfds);
-        FD_SET(vid_fd, &rfds);
-        int max_fd = (cmd_fd > vid_fd) ? cmd_fd : vid_fd;
-        struct timeval tv;
-        tv.tv_sec = static_cast<time_t>(rem / 1000);
-        tv.tv_usec = static_cast<suseconds_t>((rem % 1000) * 1000);
-        int ready = select(max_fd + 1, &rfds, NULL, NULL, &tv);
-        if (ready < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        if (ready == 0) {
-            break;
-        }
-
-        bool peer_closed = false;
-
-        if (FD_ISSET(cmd_fd, &rfds)) {
-            ssize_t n = recv(cmd_fd, rx_buf, sizeof(rx_buf), 0);
-            if (n <= 0) {
-                peer_closed = true;
-            } else {
-                if (cmd_dec.push(rx_buf, static_cast<size_t>(n)) != carwith::WireError::None) {
-                    out_error = "command channel buffer limit exceeded";
-                    close_quiet(cmd_fd);
-                    close_quiet(vid_fd);
-                    return false;
-                }
-                while (true) {
-                    bool has = false;
-                    carwith::WireFrame fr;
-                    if (cmd_dec.next_frame(has, fr) != carwith::WireError::None) {
-                        out_error = "malformed CarLife command frame";
-                        close_quiet(cmd_fd);
-                        close_quiet(vid_fd);
-                        return false;
-                    }
-                    if (!has) break;
-                    if (fr.msg_type == carwith::CarLifeMsgType::ProtocolVersionMatch) {
-                        out_report.version_matched = true;
-                    } else if (fr.msg_type == carwith::CarLifeMsgType::MdInfo) {
-                        carlife_pb::DeviceInfo info;
-                        if (carlife_pb::pb_decode_device_info(fr.payload, info) == carwith::WireError::None) {
-                            out_report.device_info = info;
-                            out_report.md_info_received = true;
-                        }
-                        std::vector<uint8_t> hu_pb;
-                        carlife_pb::pb_encode_device_info(carlife_pb::DeviceInfo("HU_NBT", "AlpinaB3", "CarWith"), hu_pb);
-                        send_ctrl_frame(cmd_fd, carwith::CarLifeMsgType::HuInfo, hu_pb);
-                    } else if (fr.msg_type == carwith::CarLifeMsgType::FeatureConfigRequest && !feature_sent) {
-                        feature_sent = true;
-                        std::vector<carlife_pb::FeatureInt> features;
-                        if (cfg.prefer_exact_resolution) {
-                            features.push_back(carlife_pb::FeatureInt("DISABLE_RESOLUTION_OPTION", 1));
-                        }
-                        std::vector<uint8_t> feat_pb;
-                        if (carlife_pb::pb_encode_feature_map(features, feat_pb) == carwith::WireError::None) {
-                            send_ctrl_frame(cmd_fd, carwith::CarLifeMsgType::FeatureConfigResponse, feat_pb);
-                        }
-                        if (!video_init_sent) {
-                            video_init_sent = true;
-                            std::vector<uint8_t> vid_pb;
-                            carlife_pb::pb_encode_video_format(carlife_pb::VideoFormat(cfg.width, cfg.height, cfg.fps), vid_pb);
-                            send_ctrl_frame(cmd_fd, carwith::CarLifeMsgType::VideoEncoderInit, vid_pb);
-                        }
-                    } else if (fr.msg_type == carwith::CarLifeMsgType::VideoEncoderInitDone) {
-                        carlife_pb::VideoFormat vf;
-                        if (carlife_pb::pb_decode_video_format(fr.payload, vf) == carwith::WireError::None) {
-                            out_report.negotiated_video = vf;
-                            out_report.video_init_done = true;
-                            std::vector<uint8_t> empty;
-                            send_ctrl_frame(cmd_fd, carwith::CarLifeMsgType::VideoEncoderStart, empty);
-                        }
-                    }
-                }
-            }
-        }
-
-        if (FD_ISSET(vid_fd, &rfds)) {
-            ssize_t n = recv(vid_fd, rx_buf, sizeof(rx_buf), 0);
-            if (n <= 0) {
-                peer_closed = true;
-            } else {
-                if (vid_dec.push(rx_buf, static_cast<size_t>(n)) != carwith::WireError::None) {
-                    out_error = "video channel buffer limit exceeded";
-                    close_quiet(cmd_fd);
-                    close_quiet(vid_fd);
-                    return false;
-                }
-                while (true) {
-                    bool has = false;
-                    carwith::WireFrame fr;
-                    if (vid_dec.next_frame(has, fr) != carwith::WireError::None) {
-                        out_error = "malformed CarLife video frame";
-                        close_quiet(cmd_fd);
-                        close_quiet(vid_fd);
-                        return false;
-                    }
-                    if (!has) break;
-                    if (fr.msg_type == carwith::CarLifeMsgType::VideoData) {
-                        ++out_report.video_frames_received;
-                    } else if (fr.msg_type == carwith::CarLifeMsgType::VideoHeartbeat) {
-                        std::vector<uint8_t> hb;
-                        std::vector<uint8_t> empty;
-                        if (carwith::encode_media(carwith::CarLifeMsgType::VideoHeartbeat, static_cast<uint32_t>(monotonic_ms() / 1000), empty, hb) == carwith::WireError::None) {
-                            send_all(vid_fd, hb);
-                        }
-                    }
-                }
-            }
-        }
-
-        if (peer_closed) {
-            break;
-        }
-    }
-
-    close_quiet(cmd_fd);
-    close_quiet(vid_fd);
-
-    if (out_report.video_frames_received > 0) {
-        out_report.status_note = "CarLife 4.0 handshake and video frame received";
-        return true;
-    }
-    if (out_report.version_matched) {
-        out_report.status_note = "CarLife 4.0 version matched; waiting for phone auth/encryption or video stream";
-        return true;
-    }
-    out_error = "connected, but no CarLife 4.0 handshake reply received before timeout";
-    return false;
+bool run_carlife_probe(const CarLifeProbeConfig& cfg, CarLifeProbeReport& report, std::string& error) {
+    report = CarLifeProbeReport();
+    error.clear();
+    Probe probe(cfg, report, error);
+    return probe.run();
 }
 
 } // namespace carlife_client

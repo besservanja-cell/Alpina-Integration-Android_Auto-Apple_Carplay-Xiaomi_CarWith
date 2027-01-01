@@ -70,3 +70,62 @@ test "invalid forwards and partial connection failures cannot leak sockets" {
         assert std.sim.NetCtrl.open_socket_count() == 1
     }
 }
+
+test "a stall retains only the unsent tail and cannot cause a read spin" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv } {
+        let server = std.sys.Net.listen(std.sys.SocketAddr.localhost(9350), std.sys.ListenOptions { backlog: 2 })?
+        defer std.sys.Net.close_quiet(move server)
+        provide { ForwardedTcp([9350]) } {
+            std.sim.NetCtrl.set_faults(std.sim.NetFaults { connect_timeout_one_in: 1 })
+            assert (try Link.open(.ForwardedTcp, 1)).err() == .Some(.LinkLost)
+            assert std.sim.NetCtrl.open_socket_count() == 1
+            std.sim.NetCtrl.set_faults(std.sim.NetFaults.none())
+            Link.open(.ForwardedTcp, 1)?
+            let peer = std.sys.Net.accept(server)?
+            defer std.sys.Net.close_quiet(move peer)
+            std.sim.NetCtrl.set_faults(std.sim.NetFaults { eagain_one_in: 1 })
+            Link.write(.Tcp(1), [1,2,3])?
+            Link.write(.Tcp(1), [4,5])?
+            assert Link.has_pending_write()
+            assert Link.read()? == .Pending
+            std.sim.NetCtrl.set_faults(std.sim.NetFaults.none())
+            assert Link.read()? == .Pending
+            assert !Link.has_pending_write()
+            let data = std.bytes.Bytes.new()
+            assert std.sys.Net.recv(peer, mut data)? == 5
+            assert data.into_vec() == [1,2,3,4,5]
+            std.sys.Net.shutdown_write(peer)?
+            assert Link.read()? == .Eof
+            assert (try Link.write(.Tcp(1), [6])).err() == .Some(.Closed)
+            Link.close()
+            Link.close()
+        }
+        assert std.sim.NetCtrl.open_socket_count() == 1
+    }
+}
+
+test "bench Wi-Fi dials only the configured forward and mocks forget closed sessions" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv } {
+        provide { WifiTcp([9201]) } {
+            assert (try Link.open_wifi(Ipv4Addr.localhost(), 9202)).err() == .Some(.BadConfig)
+            let foreign = Ipv4Addr { a: 192, b: 168, c: 0, d: 1 }
+            assert (try Link.open_wifi(foreign, 9201)).err() == .Some(.BadConfig)
+        }
+        assert std.sim.NetCtrl.open_socket_count() == 0
+    }
+    provide { MemoryLink } {
+        assert (try Link.open(.ForwardedTcp, 9)).err() == .Some(.BadConfig)
+        Link.open(.ForwardedTcp, 1)?
+        MemoryControl.push_chunk(.Tcp(1), [42])
+        MemoryControl.push_eof()
+        Link.write(.Tcp(1), [42])?
+        MemoryControl.fail_next_write(.LinkLost)
+        Link.close()
+        Link.open(.Usb, 1)?
+        assert Link.read()? == .Pending
+        assert MemoryControl.take_outbound().is_empty()
+        Link.write(.Usb, [43])?
+        for _ in 0..257 { MemoryControl.push_chunk(.Usb, []) }
+        assert (try Link.read()).err() == .Some(.FrameTooLarge)
+    }
+}

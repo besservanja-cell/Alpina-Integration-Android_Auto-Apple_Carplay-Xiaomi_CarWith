@@ -5,19 +5,41 @@ pub fn sha256_bytes(data: [u8]) -> [u8; 32] {
     std.crypto.sha256(data)
 }
 
-/// Reject relative paths, NUL bytes, and parent-directory traversal (`..`).
+// Phase A policy for the mock installation root. Real adapters must also
+// refuse symlinks and path races relative to an already verified directory.
+pub const DEPLOY_ROOT: str = "/opt/alpina/"
+pub const MAX_ENTRIES: u64 = 64
+pub const MAX_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024
+pub const MAX_ARCHIVE_BYTES: u64 = 32 * 1024 * 1024
+
 pub fn is_safe_target_path(path: str) -> bool {
     let b = std.bytes.of_str(path)
-    if b.len() < 2 || b[0] != 47 { return false }
-    let i: u64 = 0
-    while i < b.len() {
-        if b[i] == 0 { return false }
-        if i + 1 < b.len() && b[i] == 46 && b[i + 1] == 46 {
+    let root = std.bytes.of_str(DEPLOY_ROOT)
+    if b.len() <= root.len() || b.len() > 255 || b[0..root.len()] != root { return false }
+    let start = root.len()
+    for i in root.len()..b.len() {
+        let c = b[i]
+        if c == 47 {
+            if i == start { return false }
+            start = i + 1
+        } else if c == 46 {
+            if i == start || b[i - 1] == 46 { return false }
+        } else if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 45 || c == 95) {
             return false
         }
-        i += 1
     }
-    true
+    start < b.len()
+}
+
+priv fn ancestor(a: str, b: str) -> bool {
+    let first = std.bytes.of_str(a)
+    let second = std.bytes.of_str(b)
+    first.len() < second.len() && second[first.len()] == 47 && first == second[0..first.len()]
+}
+
+pub fn checked_size(used: u64, size: u64) -> u64 fails { DeployError } {
+    if size > MAX_ARTIFACT_BYTES || used > MAX_ARCHIVE_BYTES - size { fail .SizeLimit }
+    used + size
 }
 
 @derive(Eq)
@@ -45,78 +67,56 @@ pub struct BackupEntry {
 @derive(Eq)
 pub struct BackupArchive {
     pub created_for_version: str
+    pub target_sw_version: str = ""
     pub entries: Vec<BackupEntry>
 }
 
-/// Verify manifest headunit compatibility, safe unique paths, and SHA-256 payload integrity.
+/// Validate before hashing or touching the target. Small, bounded tables use
+/// direct comparisons so untrusted paths never become unkeyed hash keys.
 pub fn ReleaseManifest.validate(m: ReleaseManifest) fails { DeployError } {
-    if m.target_headunit != .HuNbt {
-        fail .UnsupportedHeadunit(m.target_headunit)
-    }
-    if std.bytes.of_str(m.release_version).is_empty() {
-        fail .EmptySoftwareVersion
-    }
-    if m.entries.is_empty() {
-        fail .EmptyManifest
-    }
-    let i: u64 = 0
-    while i < m.entries.len() {
+    if m.target_headunit != .HuNbt { fail .UnsupportedHeadunit(m.target_headunit) }
+    if !valid_version(m.release_version) { fail .EmptySoftwareVersion }
+    if m.entries.is_empty() { fail .EmptyManifest }
+    if m.entries.len() > MAX_ENTRIES { fail .SizeLimit }
+    let total: u64 = 0
+    for i in 0..m.entries.len() {
         let entry = m.entries[i]
-        if !is_safe_target_path(entry.target_path) {
-            fail .InvalidPath
+        if !is_safe_target_path(entry.target_path) { fail .InvalidPath }
+        if entry.payload.is_empty() { fail .EmptyArtifact }
+        total = checked_size(total, entry.payload.len())?
+        for j in 0..i {
+            let prev = m.entries[j].target_path
+            if prev == entry.target_path { fail .DuplicateManifestPath }
+            if ancestor(prev, entry.target_path) || ancestor(entry.target_path, prev) { fail .InvalidPath }
         }
-        let j: u64 = i + 1
-        while j < m.entries.len() {
-            if m.entries[j].target_path == entry.target_path {
-                fail .DuplicateManifestPath
-            }
-            j += 1
-        }
-        let actual = sha256_bytes(entry.payload)
-        if actual != entry.sha256 {
-            fail .ChecksumMismatch
-        }
-        i += 1
+        if sha256_bytes(entry.payload) != entry.sha256 { fail .ChecksumMismatch }
     }
 }
 
-priv fn find_backup_entry(entries: [BackupEntry], path: str) -> Option<BackupEntry> {
-    let i: u64 = 0
-    while i < entries.len() {
-        if entries[i].target_path == path {
-            return .Some(entries[i].clone())
-        }
-        i += 1
+pub fn BackupArchive.index_of(b: BackupArchive, path: str) -> u64 fails { DeployError } {
+    for i in 0..b.entries.len() {
+        if b.entries[i].target_path == path { return i }
     }
-    .None
+    fail .BackupIncomplete
 }
 
-/// Ensure a backup archive matches the release version and faithfully covers every target path.
+/// Only an exact one-to-one mapping is a valid recovery plan. A backup cannot
+/// extend the set of files authorized by the release manifest.
 pub fn BackupArchive.verify_covers(b: BackupArchive, m: ReleaseManifest) fails { DeployError } {
-    if b.created_for_version != m.release_version {
-        fail .BackupIncomplete
-    }
-    let i: u64 = 0
-    while i < m.entries.len() {
-        let target = m.entries[i].target_path
-        let .Some(be) = find_backup_entry(b.entries, target) else {
+    m.validate()?
+    if b.created_for_version != m.release_version || b.entries.len() != m.entries.len()
+        || !valid_version(b.target_sw_version) { fail .BackupIncomplete }
+    let total: u64 = 0
+    for item in m.entries {
+        let idx = b.index_of(item.target_path)?
+        let be = b.entries[idx]
+        if be.existed {
+            let .Some(expected) = be.original_sha256 else { fail .BackupIncomplete }
+            let .Some(bytes) = be.original_bytes else { fail .BackupIncomplete }
+            total = checked_size(total, bytes.len())?
+            if sha256_bytes(bytes) != expected { fail .ChecksumMismatch }
+        } else if be.original_sha256.is_some() || be.original_bytes.is_some() {
             fail .BackupIncomplete
         }
-        if be.existed {
-            let .Some(expected_hash) = be.original_sha256 else {
-                fail .BackupIncomplete
-            }
-            let .Some(bytes) = be.original_bytes else {
-                fail .BackupIncomplete
-            }
-            if sha256_bytes(bytes) != expected_hash {
-                fail .ChecksumMismatch
-            }
-        } else {
-            if be.original_sha256 is .Some(_) || be.original_bytes is .Some(_) {
-                fail .BackupIncomplete
-            }
-        }
-        i += 1
     }
 }

@@ -10,6 +10,7 @@ priv enum LogError { Version, TooLarge, Incomplete, InvalidTime(u64), InvalidLin
 
 /// Each entry is a command plus a checkpoint, never a state to restore blindly.
 @derive(std.Json, Eq)
+@std.Json(deny_unknown_fields)
 priv struct Entry {
     priv ms: u64
     priv event: Command
@@ -41,6 +42,7 @@ priv fn Sim.entry(s: Sim, cmd: Command) -> Entry {
 }
 
 @derive(std.Json)
+@std.Json(deny_unknown_fields)
 priv struct Tape {
     priv version: u32
     priv events: Vec<Entry>
@@ -75,10 +77,25 @@ pub fn Run.replay(move tape: Tape) -> Run fails { LogError } {
     if n > MAX_EVENTS { fail .TooLarge }
     if n == 0 || tape.events[n - 1].event != .End { fail .Incomplete }
     let last: u64 = 0
+    let priority = false
+    let normal = false
     for i in 0..n {
         let at = tape.events[i].ms
         if at < last || at > MAX_MS { fail .InvalidTime(i) }
-        if i != n - 1 && tape.events[i].event == .End { fail .Incomplete }
+        let cmd = tape.events[i].event
+        if i != n - 1 && cmd == .End { fail .Incomplete }
+        if at != last {
+            priority = false
+            normal = false
+        }
+        if override_input(cmd) {
+            if normal { fail .InvalidTime(i) }
+            priority = true
+        } else {
+            normal = true
+            if priority && cmd != .Found && cmd != .Ready && cmd != .End &&
+                cmd != .Disconnect && cmd != .Timeout && cmd != .Reset { fail .InvalidTime(i) }
+        }
         last = at
     }
     Run { mode: .Replay, tape: move tape }

@@ -158,3 +158,26 @@ test "recording limit reserves an intact final checkpoint" {
     replay.advance(MAX_MS)?
     assert replay.finished() && replay.sim == run.sim
 }
+
+test "recorded MEDIA and live favorites follow the same launcher as the receivers" {
+    let live = Run { mode: .Record }
+    live.input(0, [.Media, .Media])?
+    live.input(750, [.Media])?
+    assert live.sim.session.state() == .Idle
+    live.input(1500, [.Media])?
+    live.advance(3500)?
+    assert live.sim.session.state() == .Streaming
+    live.input(3510, [.FavoriteLong { button: 8 }])?
+    assert live.sim.launcher.config.favorite_button == .Some(6)
+    live.input(3520, [.FavoriteLong { button: 4 }])?
+    live.input(3530, [.Menu, .FavoriteShort { button: 4 }])?
+    live.input(3540, [.FavoriteShort { button: 6 }])?
+    assert live.sim.session.state() == .Backgrounded
+    live.input(3550, [.FavoriteShort { button: 4 }])?
+    assert live.sim.session.state() == .Streaming && !live.sim.menu
+    live.finish(3600)?
+    let text = std.json.encode(live.tape)
+    let replay = Run.replay(std.json.decode<Tape>(text)?)?
+    replay.advance(3600)?
+    assert replay.finished() && replay.sim == live.sim
+}

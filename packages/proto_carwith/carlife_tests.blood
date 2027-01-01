@@ -8,6 +8,9 @@ priv fn test_sip_key() -> std.crypto.SipKey {
 
 @derive(Copy, Eq)
 priv struct BoardStats {
+    priv now: u64 = 1000
+    priv video_us: u64 = 0
+    priv grants: u64 = 0
     priv screen: core.Source = .Oem
     priv audio: core.Source = .Oem
     priv video_frames: u64 = 0
@@ -20,12 +23,14 @@ priv struct BoardStats {
 
 priv service BoardProbe {
     fn stats() -> BoardStats
+    fn set_ms(ms: u64)
 }
 
-priv layer FakeBoard: core.Display, core.AudioOut, core.Clock, core.Log, BoardProbe {
+priv layer FakeBoard: core.Display, core.AudioOut, core.Clock, HeartbeatClock, core.Log, BoardProbe {
     let cell: std.cell.Cell<BoardStats> = std.cell.Cell.new(BoardStats {})
     fn select(source: core.Source) {
         let s = cell.get()
+        if source == .Projection { s.grants += 1 }
         s.screen = source
         cell.set(s)
     }
@@ -36,6 +41,7 @@ priv layer FakeBoard: core.Display, core.AudioOut, core.Clock, core.Log, BoardPr
     }
     fn present(frame: core.VideoFrame) {
         let s = cell.get()
+        s.video_us = frame.timestamp_us
         s.video_frames += 1
         s.last_width = frame.width
         s.last_height = frame.height
@@ -47,7 +53,13 @@ priv layer FakeBoard: core.Display, core.AudioOut, core.Clock, core.Log, BoardPr
         s.audio_samples += pcm.samples.len()
         cell.set(s)
     }
-    fn monotonic_ms() -> u64 { 1000 }
+    fn monotonic_ms() -> u64 { cell.get().now }
+    fn unix_seconds() -> u64 { 0x65000000 + cell.get().now / 1000 }
+    fn set_ms(ms: u64) {
+        let s = cell.get()
+        s.now = ms
+        cell.set(s)
+    }
     fn transition(_at: u64, _before: core.SessionState, _after: core.SessionState, _ev: core.SessionEvent) {
         let s = cell.get()
         s.transitions += 1
@@ -70,6 +82,15 @@ priv layer FakeInput: core.InputSource, InputQueue {
     }
 }
 
+// Independent MD_PROTOCOL_MATCH, MD_INFO and MD_FEATURE_REQUEST wire capture.
+priv fn phone_details() -> Vec<u8> {
+    [
+        0,2,0,0,0,1,0,2,8,1,
+        0,10,0,0,0,1,0,4,34,1,65,114,1,66,162,1,1,67,
+        0,0,0,0,0,1,0,81,
+    ]
+}
+
 priv fn decode_cmd_msg_type(chunk: transport.Chunk) -> CarLifeMsgType fails { transport.TransportError } {
     assert chunk.route == .Tcp(CarLifeChannel.Cmd.lane())
     let dec = ChannelDecoder.new(.Cmd)
@@ -89,10 +110,10 @@ priv fn encode_pcm_le_i16(samples: [i16]) -> Vec<u8> {
 }
 
 test "carlife wire round-trips split and coalesced frames and rejects bad headers" {
-    let v_bytes = encode_ctrl(.ProtocolVersion, encode_version(ProtocolVersion { major: 2, minor: 0 }))?
-    let f_bytes = encode_ctrl(.FeatureConfigResponse, encode_feature_pairs([
-        ("codec", "h264"),
-        ("display", "1280x480"),
+    let v_bytes = encode_ctrl(.ProtocolVersion, pb_encode_protocol_version(ProtocolVersion { major: 4, minor: 1 }))?
+    let f_bytes = encode_ctrl(.FeatureConfigResponse, pb_encode_feature_map([
+        ("DISABLE_RESOLUTION_OPTION", 1),
+        ("FOCUS_UI", 1),
     ])?)?
     let combined: Vec<u8> = []
     combined.push_bytes(v_bytes)
@@ -113,12 +134,12 @@ test "carlife wire round-trips split and coalesced frames and rejects bad header
     }
     assert frames.len() == 2
     assert frames[0].msg_type == .ProtocolVersion
-    assert decode_version(frames[0].payload)? == ProtocolVersion { major: 2, minor: 0 }
+    assert pb_decode_protocol_version(frames[0].payload)? == ProtocolVersion { major: 4, minor: 1 }
     assert frames[1].msg_type == .FeatureConfigResponse
-    let cfg = FeatureConfig.decode(frames[1].payload, test_sip_key())?
+    let cfg = PbFeatureMap.decode(frames[1].payload, test_sip_key())?
     assert cfg.len() == 2
-    assert cfg.get("codec") == .Some("h264")
-    assert cfg.get("display") == .Some("1280x480")
+    assert cfg.get("DISABLE_RESOLUTION_OPTION") == .Some(1)
+    assert cfg.get("FOCUS_UI") == .Some(1)
     assert cfg.get("missing") == .None
 
     // Reserved non-zero header field must fail.
@@ -192,26 +213,23 @@ test "carlife session negotiates 1280x480, streams media, and enforces PDC and M
         assert rx.stage == .AwaitingVersion
 
         let init_out = transport.MemoryControl.take_outbound()
-        assert init_out.len() == 3
-        assert decode_cmd_msg_type(init_out[0])? == .ProtocolVersion
-        assert decode_cmd_msg_type(init_out[1])? == .HuInfo
-        assert decode_cmd_msg_type(init_out[2])? == .FeatureConfigRequest
-
-        // Phone confirms protocol version 2.0 and feature map.
-        transport.MemoryControl.push_chunk(
-            .Tcp(CarLifeChannel.Cmd.lane()),
-            encode_ctrl(.ProtocolVersionMatch, encode_version(ProtocolVersion { major: 2, minor: 0 }))?,
-        )
+        assert init_out.len() == 1
+        assert init_out[0].bytes == [0,4,0,0,0,1,128,1,8,4,16,1]
+        transport.MemoryControl.push_chunk(.Tcp(1), phone_details())
         rx.poll_and_step()
         assert rx.stage == .AwaitingVideoInit
         let vid_init = transport.MemoryControl.take_outbound()
-        assert vid_init.len() == 1
-        assert decode_cmd_msg_type(vid_init[0])? == .VideoEncoderInit
+        assert vid_init.len() == 4
+        assert decode_cmd_msg_type(vid_init[0])? == .HuStatistics
+        assert decode_cmd_msg_type(vid_init[1])? == .HuInfo
+        assert decode_cmd_msg_type(vid_init[2])? == .FeatureConfigResponse
+        assert rx.features.get("DISABLE_RESOLUTION_OPTION") == .Some(1)
+        assert vid_init[3].bytes == [0,8,0,0,0,1,128,7,8,128,10,16,224,3,24,60]
 
         // Phone finishes video init at 1280x480@60.
         transport.MemoryControl.push_chunk(
             .Tcp(CarLifeChannel.Cmd.lane()),
-            encode_ctrl(.VideoEncoderInitDone, encode_video_config(VideoConfig { width: 1280, height: 480, fps: 60 }))?,
+            encode_ctrl(.VideoEncoderInitDone, pb_encode_video_format(VideoConfig { width: 1280, height: 480, fps: 60 }))?,
         )
         rx.poll_and_step()
         assert rx.session.state() == .Streaming
@@ -226,6 +244,8 @@ test "carlife session negotiates 1280x480, streams media, and enforces PDC and M
             .Tcp(CarLifeChannel.Video.lane()),
             encode_media(.VideoData, 16, [0, 0, 0, 1, 0x65, 0x88])?,
         )
+        rx.poll_and_step()
+        transport.MemoryControl.push_chunk(.Tcp(3), encode_media(.MediaInit, 0, [8,128,247,2,16,2,24,16])?)
         rx.poll_and_step()
         transport.MemoryControl.push_chunk(
             .Tcp(CarLifeChannel.MediaAudio.lane()),
@@ -248,7 +268,7 @@ test "carlife session negotiates 1280x480, streams media, and enforces PDC and M
         tdec.push(key_out[0].bytes)?
         let .Some(kframe) = tdec.next_frame()? else { fail transport.TransportError.TruncatedFrame }
         assert kframe.msg_type == .CarHardKey
-        assert decode_hard_key(kframe.payload)? == KEY_FOCUS_NEXT
+        assert pb_decode_hard_key(kframe.payload)? == KEY_FOCUS_NEXT
 
         // PDC override mid-stream immediately yields screen to OEM and pauses encoder.
         InputQueue.push(.Pdc(true))
@@ -297,7 +317,7 @@ test "oem override during handshake keeps carlife paused and lands in background
 
         transport.MemoryControl.push_chunk(
             .Tcp(CarLifeChannel.Cmd.lane()),
-            encode_ctrl(.ProtocolVersionMatch, encode_version(ProtocolVersion { major: 2, minor: 0 }))?,
+            phone_details(),
         )
         rx.poll_and_step()
         let _vid_init = transport.MemoryControl.take_outbound()
@@ -306,7 +326,7 @@ test "oem override during handshake keeps carlife paused and lands in background
         InputQueue.push(.Menu)
         transport.MemoryControl.push_chunk(
             .Tcp(CarLifeChannel.Cmd.lane()),
-            encode_ctrl(.VideoEncoderInitDone, encode_video_config(VideoConfig { width: 1280, height: 480, fps: 60 }))?,
+            encode_ctrl(.VideoEncoderInitDone, pb_encode_video_format(VideoConfig { width: 1280, height: 480, fps: 60 }))?,
         )
         rx.poll_and_step()
         assert rx.session.state() == .Backgrounded
@@ -350,15 +370,15 @@ test "carlife session runs over 6 simulated forwarded tcp lanes with zero leaked
             let p_tch = std.sys.Net.accept(l_tch)?
             defer std.sys.Net.close_quiet(move p_tch)
 
-            std.sys.Net.send(p_cmd, encode_ctrl(.ProtocolVersionMatch, encode_version(ProtocolVersion { major: 2, minor: 0 }))?)?
+            std.sys.Net.send(p_cmd, phone_details())?
             rx.poll_and_step()
             assert rx.stage == .AwaitingVideoInit
 
-            std.sys.Net.send(p_cmd, encode_ctrl(.VideoEncoderInitDone, encode_video_config(VideoConfig { width: 1280, height: 480, fps: 60 }))?)?
+            std.sys.Net.send(p_cmd, encode_ctrl(.VideoEncoderInitDone, pb_encode_video_format(VideoConfig { width: 1280, height: 480, fps: 60 }))?)?
             rx.poll_and_step()
             assert rx.session.state() == .Streaming
 
-            std.sys.Net.send(p_vid, encode_media(.VideoData, 33, [0, 0, 0, 1, 0x65])?)?
+            std.sys.Net.send(p_vid, encode_media(.VideoData, 33, [0, 0, 0, 1, 0x65, 0x88])?)?
             rx.poll_and_step()
             assert BoardProbe.stats().video_frames == 1
 
@@ -371,5 +391,312 @@ test "carlife session runs over 6 simulated forwarded tcp lanes with zero leaked
             assert rx.session.state() == .Disconnected
         }
         assert std.sim.NetCtrl.open_socket_count() == 6
+    }
+}
+
+priv fn split_pair(stamp: u32, split: u64) -> bool fails { transport.TransportError } {
+    let data = encode_media(.VideoData, stamp, [0,0,1,0x65,0x80])?
+    data.push_bytes(encode_media(.VideoHeartbeat, stamp, [])?)
+    let dec = ChannelDecoder.new(.Video)
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < data.len() {
+        let n = if i + split < data.len() { i + split } else { data.len() }
+        dec.push(data[i..n])?
+        i = n
+        while dec.next_frame()? is .Some(f) {
+            if f.timestamp_ms != stamp || f.channel != .Video { return false }
+            if count == 0 && (f.msg_type != .VideoData || f.payload != [0,0,1,0x65,0x80]) { return false }
+            if count == 1 && (f.msg_type != .VideoHeartbeat || !f.payload.is_empty()) { return false }
+            count += 1
+        }
+    }
+    count == 2 && dec.buffered_len() == 0
+}
+
+test "random timestamps and TCP segmentation preserve two adjacent media records" {
+    verify.property(name: "carwith media splits", seed: 7240, trials: 256) { mut t =>
+        let stamp = t.uint_span(0, 4294967295).to_u32()
+        let split = t.uint_span(1, 32)
+        (try split_pair(stamp, split)).ok() == .Some(true)
+    }
+}
+
+test "wrong routes and oversized buffers are rejected even for known message IDs" {
+    assert (try encode_ctrl(.VideoData, [])).err() == .Some(.WrongRoute)
+    assert (try encode_media(.CarHardKey, 1, [])).err() == .Some(.WrongRoute)
+    let cmd = ChannelDecoder.new(.Cmd)
+    cmd.push([0,2,0,0,0,6,128,8])?
+    assert (try cmd.next_frame()).err() == .Some(.WrongRoute)
+    let media = ChannelDecoder.new(.Video)
+    media.push([0,0,0,1,0,0,0,0,0,3,0,6])?
+    assert (try media.next_frame()).err() == .Some(.WrongRoute)
+    let body: Vec<u8> = []
+    for _ in 0..65535 { body.push_byte(0) }
+    let frame = encode_ctrl(.HuInfo, body)?
+    let next = encode_ctrl(.VideoEncoderStart, [])?
+    let full = ChannelDecoder.new(.Cmd)
+    full.push(frame[0..65536])?
+    assert full.next_frame()? == .None
+    full.push(frame[65536..])?
+    full.push(next)?
+    let .Some(f) = full.next_frame()? else { fail transport.TransportError.TruncatedFrame }
+    assert f.payload == body
+    full.push(next)?
+    assert full.next_frame()?.is_some() && full.next_frame()?.is_some()
+    assert full.buffered_len() == 0
+    body.push_byte(1)
+    assert (try encode_ctrl(.HuInfo, body)).err() == .Some(.FrameTooLarge)
+    full.push(body)?
+    full.push(body)?
+    assert (try full.push(next)).err() == .Some(.FrameTooLarge)
+}
+
+priv fn phone_video_ack() -> Vec<u8> {
+    [0,8,0,0,0,1,0,8,8,128,10,16,224,3,24,30]
+}
+
+priv fn ready_receiver() -> CarLifeReceiver
+    needs { transport.Link, transport.MemoryControl, core.Display, core.AudioOut, core.Clock, core.Log, core.InputSource, HeartbeatClock }
+    fails { transport.TransportError } {
+    let rx = CarLifeReceiver.new(.Usb, .HardKey, .Rotary, test_sip_key())
+    rx.start()?
+    transport.MemoryControl.push_chunk(.Tcp(1), phone_details())
+    transport.MemoryControl.push_chunk(.Tcp(1), phone_video_ack())
+    rx.poll_and_step()
+    rx.poll_and_step()
+    let _ = transport.MemoryControl.take_outbound()
+    assert rx.stage == .Ready && rx.session.state() == .Streaming && rx.negotiated_video.fps == 30
+    rx
+}
+
+test "no foreground grant for protection requests, bad order or a failed write" {
+    provide { transport.MemoryLink, FakeBoard, FakeInput } {
+        let rx = CarLifeReceiver.new(.Usb, .HardKey, .Rotary, test_sip_key())
+        let denied: Vec<Vec<u8>> = [
+            encode_ctrl(.ProtocolVersionMatch, [8,2])?,
+            encode_ctrl(.KeyRequest, [])?, encode_ctrl(.AuthResult, [])?,
+            encode_ctrl(.AuthResponse, [])?, encode_ctrl(.EncryptionSetup, [])?,
+            encode_ctrl(.EncryptionReady, [])?,
+        ]
+        let request = encode_ctrl(.ProtocolVersionMatch, [8,1])?
+        request.push_bytes(encode_ctrl(.FeatureConfigRequest, pb_encode_feature_map([("CONTENT_ENCRYPTION",1)])?)?)
+        denied.push(request)
+        for msg in denied {
+            rx.start()?
+            transport.MemoryControl.push_chunk(.Tcp(1), msg.clone())
+            rx.poll_and_step()
+            assert rx.session.error() == .Some(.HandshakeRejected)
+            assert !transport.MemoryControl.is_open()
+            rx.reset(test_sip_key())
+        }
+        let bad: Vec<Vec<u8>> = [
+            phone_video_ack(), encode_ctrl(.ProtocolVersionMatch, [8,4,16,1])?,
+            encode_ctrl(.ProtocolVersionMatch, [8,1,8,1])?,
+            [0,2,0,0,0,1,0,2,8,1,0,0,0,0,0,1,0,81,0,0,0,0,0,1,0,81],
+        ]
+        for msg in bad {
+            rx.start()?
+            transport.MemoryControl.push_chunk(.Tcp(1), msg.clone())
+            rx.poll_and_step()
+            assert rx.session.error() == .Some(.InvalidFrame)
+            rx.reset(test_sip_key())
+        }
+        rx.start()?
+        transport.MemoryControl.push_chunk(.Tcp(2), encode_media(.VideoData, 0, [0,0,1,0x65,0x80])?)
+        rx.poll_and_step()
+        assert rx.session.error() == .Some(.InvalidFrame)
+        rx.reset(test_sip_key())
+        rx.start()?
+        assert (try rx.start()).err() == .Some(.Busy)
+        transport.MemoryControl.push_chunk(.Tcp(1), phone_details())
+        rx.poll_and_step()
+        transport.MemoryControl.fail_next_write(.LinkLost)
+        transport.MemoryControl.push_chunk(.Tcp(1), phone_video_ack())
+        rx.poll_and_step()
+        assert rx.session.error() == .Some(.LinkLost)
+        assert !transport.MemoryControl.is_open()
+        assert BoardProbe.stats().grants == 0
+    }
+}
+
+test "launcher triggers CarLife and sensor holds survive timeout, EOF and reconnect" {
+    provide { transport.MemoryLink, FakeBoard, FakeInput } {
+        let rx = CarLifeReceiver.new(.Usb, .HardKey, .Rotary, test_sip_key())
+        for i in 0..3 {
+            BoardProbe.set_ms(1000 + i * 750)
+            InputQueue.push(.Media)
+            rx.poll_and_step()
+        }
+        assert rx.stage == .AwaitingVersion && transport.MemoryControl.is_open()
+        BoardProbe.set_ms(12500)
+        InputQueue.push(.Reverse(true))
+        rx.poll_and_step()
+        assert rx.session.error() == .Some(.Timeout)
+        rx.reset(test_sip_key())
+        InputQueue.push(.FavoriteShort(6))
+        rx.poll_and_step()
+        assert rx.session.blocked() && !transport.MemoryControl.is_open()
+        InputQueue.push(.Reverse(false))
+        InputQueue.push(.FavoriteShort(6))
+        rx.poll_and_step()
+        assert rx.session.state() == .Idle
+        InputQueue.push(.FavoriteShort(6))
+        rx.poll_and_step()
+        assert rx.session.state() == .Handshaking
+        transport.MemoryControl.push_chunk(.Tcp(1), [0,2,0,0,0,1,0,2,8])
+        transport.MemoryControl.push_eof()
+        rx.poll_and_step()
+        rx.poll_and_step()
+        assert rx.session.error() == .Some(.InvalidFrame) && !transport.MemoryControl.is_open()
+        rx.reset(test_sip_key())
+        rx.start()?
+        BoardProbe.set_ms(0)
+        rx.poll_and_step()
+        assert rx.session.error() == .Some(.Timeout) && BoardProbe.stats().grants == 0
+    }
+}
+
+test "PDC and MENU suppress same-tick keys and partial video across a foreground handover" {
+    provide { transport.MemoryLink, FakeBoard, FakeInput } {
+        let rx = ready_receiver()?
+        let idr = encode_media(.VideoData, 4294967294, [0,0,1,0x65,0x80])?
+        transport.MemoryControl.push_chunk(.Tcp(2), idr[0..14].to_vec())
+        rx.poll_and_step()
+        InputQueue.push(.Press)
+        InputQueue.push(.Pdc(true))
+        InputQueue.push(.FavoriteLong(7))
+        rx.poll_and_step()
+        assert BoardProbe.stats().screen == .Oem && BoardProbe.stats().audio == .Oem
+        assert rx.launcher.config.favorite_button == .Some(6)
+        let output = transport.MemoryControl.take_outbound()
+        assert output.len() == 2 && output[0].route == .Tcp(1) && output[1].route == .Tcp(1)
+        InputQueue.push(.Pdc(false))
+        rx.poll_and_step()
+        InputQueue.push(.BackLong)
+        transport.MemoryControl.push_chunk(.Tcp(2), idr[14..].to_vec())
+        rx.poll_and_step()
+        assert BoardProbe.stats().video_frames == 0
+        transport.MemoryControl.push_chunk(.Tcp(2), encode_media(.VideoData, 4294967295, [0,0,0,1,0x41,0x80])?)
+        rx.poll_and_step()
+        assert BoardProbe.stats().video_frames == 0
+        transport.MemoryControl.push_chunk(.Tcp(2), encode_media(.VideoData, 1, [0,0,1,0x67,0x42,0,0,1,0x68,0x80])?)
+        rx.poll_and_step()
+        transport.MemoryControl.push_chunk(.Tcp(2), encode_media(.VideoData, 2, [0,0,1,0x65,0x80])?)
+        rx.poll_and_step()
+        assert BoardProbe.stats().video_us == 4294967298000
+        transport.MemoryControl.push_chunk(.Tcp(2), encode_media(.VideoData, 1, [0,0,1,0x41,0x80])?)
+        rx.poll_and_step()
+        assert BoardProbe.stats().video_frames == 1
+        InputQueue.push(.Menu)
+        InputQueue.push(.BackLong)
+        transport.MemoryControl.push_chunk(.Tcp(2), encode_media(.VideoData, 3, [0,0,1,0x65,0x80])?)
+        rx.poll_and_step()
+        assert rx.session.state() == .Backgrounded && BoardProbe.stats().video_frames == 1
+        transport.MemoryControl.push_chunk(.Tcp(1), encode_ctrl(.MdForeground, [])?)
+        rx.poll_and_step()
+        assert BoardProbe.stats().screen == .Oem
+    }
+}
+
+test "saturation keeps OEM ownership until stale BACK and shortcut events have drained" {
+    provide { transport.MemoryLink, FakeBoard, FakeInput } {
+        let rx = ready_receiver()?
+        for _ in 0..64 { InputQueue.push(.Press) }
+        InputQueue.push(.BackLong)
+        InputQueue.push(.FavoriteShort(6))
+        rx.poll_and_step()
+        assert rx.session.state() == .Backgrounded && BoardProbe.stats().audio == .Oem
+        rx.poll_and_step()
+        assert rx.session.state() == .Backgrounded && BoardProbe.stats().screen == .Oem
+        assert transport.MemoryControl.take_outbound().len() == 2
+        InputQueue.push(.FavoriteShort(6))
+        rx.poll_and_step()
+        assert rx.session.state() == .Streaming
+    }
+}
+
+test "PCM lanes require format, alignment and correct pause and stop order" {
+    provide { transport.MemoryLink, FakeBoard, FakeInput } {
+        let rx = ready_receiver()?
+        let format: Vec<u8> = [8,196,216,2,16,12,24,2]
+        let music = encode_media(.MediaInit, 0, format)?
+        music.push_bytes(encode_media(.MediaPause, 0, [])?)
+        music.push_bytes(encode_media(.MediaNormalData, 1, [0,0,1,0])?)
+        music.push_bytes(encode_media(.MediaResume, 0, [])?)
+        music.push_bytes(encode_media(.MediaNormalData, 2, [1,0,0,0])?)
+        music.push_bytes(encode_media(.MediaNormalData, 1, [1,0,0,0])?)
+        transport.MemoryControl.push_chunk(.Tcp(3), music)
+        rx.poll_and_step()
+        assert BoardProbe.stats().audio_packets == 1 && BoardProbe.stats().audio_samples == 2
+        let tts = encode_media(.TtsInit, 0, format)?
+        tts.push_bytes(encode_media(.TtsNormalData, 0, [0,128])?)
+        tts.push_bytes(encode_media(.TtsStop, 0, [])?)
+        transport.MemoryControl.push_chunk(.Tcp(4), tts)
+        let voice = encode_media(.VoiceInit, 0, format)?
+        voice.push_bytes(encode_media(.VoiceData, 1, [255,127])?)
+        transport.MemoryControl.push_chunk(.Tcp(5), voice)
+        rx.poll_and_step()
+        rx.poll_and_step()
+        assert BoardProbe.stats().audio_packets == 3 && BoardProbe.stats().audio_samples == 4
+        InputQueue.push(.Warning(true))
+        transport.MemoryControl.push_chunk(.Tcp(5), encode_media(.VoiceData, 2, [1,2])?)
+        rx.poll_and_step()
+        assert BoardProbe.stats().audio_packets == 3 && BoardProbe.stats().audio == .Oem
+        transport.MemoryControl.push_chunk(.Tcp(4), encode_media(.TtsNormalData, 3, [1,2])?)
+        rx.poll_and_step()
+        assert rx.session.error() == .Some(.InvalidFrame)
+        let bad = ready_receiver()?
+        transport.MemoryControl.push_chunk(.Tcp(3), encode_media(.MediaInit, 0, format)?)
+        transport.MemoryControl.push_chunk(.Tcp(3), encode_media(.MediaNormalData, 1, [1,2])?)
+        bad.poll_and_step()
+        bad.poll_and_step()
+        assert bad.session.error() == .Some(.InvalidFrame) && BoardProbe.stats().audio == .Oem
+    }
+}
+
+test "heartbeat and corrupt records cannot grant output or leave open resources" {
+    provide { transport.MemoryLink, FakeBoard, FakeInput } {
+        let rx = ready_receiver()?
+        BoardProbe.set_ms(2000)
+        rx.poll_and_step()
+        let out = transport.MemoryControl.take_outbound()
+        assert out.len() == 1 && out[0].route == .Tcp(2)
+        assert out[0].bytes == [0,0,0,0,0x65,0,0,2,0,2,0,2]
+        transport.MemoryControl.push_chunk(.Tcp(2), encode_media(.VideoData, 0, [0,0,1,0xe5,0x80])?)
+        rx.poll_and_step()
+        assert rx.session.error() == .Some(.InvalidFrame) && !transport.MemoryControl.is_open()
+        let truncated = ready_receiver()?
+        transport.MemoryControl.push_chunk(.Tcp(2), encode_media(.VideoData, 0, [0,0,1,0x65])?)
+        truncated.poll_and_step()
+        assert truncated.session.error() == .Some(.InvalidFrame) && BoardProbe.stats().video_frames == 0
+        let error = ready_receiver()?
+        transport.MemoryControl.fail_next_read(.LinkLost)
+        error.poll_and_step()
+        assert error.session.error() == .Some(.LinkLost)
+        assert BoardProbe.stats().screen == .Oem && BoardProbe.stats().audio == .Oem
+    }
+}
+
+test "heartbeat begins after version match without waiting for video or extending the handshake" {
+    provide { transport.MemoryLink, FakeBoard, FakeInput } {
+        let rx = CarLifeReceiver.new(.Usb, .HardKey, .Rotary, test_sip_key())
+        rx.start()?
+        let _ = transport.MemoryControl.take_outbound()
+        BoardProbe.set_ms(3000)
+        transport.MemoryControl.push_chunk(.Tcp(1), encode_ctrl(.ProtocolVersionMatch, [8,1])?)
+        rx.poll_and_step()
+        assert transport.MemoryControl.take_outbound().len() == 1 && rx.stage == .AwaitingDetails
+        BoardProbe.set_ms(3999)
+        rx.poll_and_step()
+        assert transport.MemoryControl.take_outbound().is_empty()
+        BoardProbe.set_ms(4000)
+        rx.poll_and_step()
+        let out = transport.MemoryControl.take_outbound()
+        assert out.len() == 1 && out[0].route == .Tcp(2)
+        assert out[0].bytes == [0,0,0,0,0x65,0,0,4,0,2,0,2]
+        BoardProbe.set_ms(11000)
+        rx.poll_and_step()
+        assert rx.session.error() == .Some(.Timeout) && BoardProbe.stats().grants == 0
     }
 }

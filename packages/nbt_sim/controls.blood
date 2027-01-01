@@ -2,7 +2,8 @@ namespace nbt_sim
 
 priv const KNOB_X: i32 = 1080
 priv const KNOB_Y: i32 = 205
-priv const HOLD_MS: u64 = 550
+priv const HOLD_MS: u64 = 700
+priv const F1: i32 = 0x4000003a
 
 @derive(Copy)
 priv struct Controls {
@@ -11,6 +12,7 @@ priv struct Controls {
     priv display_only: bool = false
     priv x: i32 = -1
     priv y: i32 = -1
+    priv favorite_down: Option<(u8, u64)> = .None
     priv back_down: Option<u64> = .None
 }
 
@@ -27,6 +29,7 @@ priv fn keyboard(key: i32, repeated: bool) -> Option<Command> {
         13 | 0x40000058 => .Some(.Press),
         'b' => .Some(.BackLong),
         'm' => .Some(.Menu),
+        'a' => .Some(.Media),
         'p' => .Some(.Pdc),
         'r' => .Some(.Reverse),
         'w' => .Some(.Warning),
@@ -107,10 +110,19 @@ pub fn Controls.hold(mut c: Controls, now: u64, mut pending: Vec<Command>) {
     for cmd in pending {
         if override_input(cmd) {
             c.back_down = .None
+            c.favorite_down = .None
             c.help = false
             return
         }
     }
+    if c.favorite_down is .Some((button, since)) {
+        if now < since { c.favorite_down = .None }
+        else if now - since >= HOLD_MS {
+            c.favorite_down = .None
+            pending.push(.FavoriteLong { button })
+        }
+    }
+    if c.back_down is .Some(start) && now < start { c.back_down = .None }
     if c.back_down is .Some(start) && now - start >= HOLD_MS {
         c.back_down = .None
         pending.push(.BackLong)
@@ -123,7 +135,10 @@ pub fn Controls.accept(mut c: Controls, s: Sim, e: RawEvent, now: u64, mut pendi
         0x100 => c.quit = true,
         0x200 => {
             let window_event = e.state & 255
-            if window_event == 13 { c.back_down = .None }
+            if window_event == 13 {
+                c.back_down = .None
+                c.favorite_down = .None
+            }
             if window_event == 14 { c.quit = true }
         },
         0x300 => {
@@ -141,11 +156,18 @@ pub fn Controls.accept(mut c: Controls, s: Sim, e: RawEvent, now: u64, mut pendi
                 c.help = !c.help
             } else if key == 8 && !repeat && !s.session.blocked() {
                 c.back_down = .Some(now)
+            } else if key >= F1 && key < F1 + 8 && !repeat && !s.session.blocked() {
+                c.favorite_down = .Some(((key - F1 + 1).to_u8(), now))
             } else if keyboard(key, repeat) is .Some(cmd) {
                 pending.push(cmd)
             }
         },
         0x301 => {
+            if c.favorite_down is .Some((button, _)) && key == F1 + button.to_i32() - 1 {
+                c.hold(now, mut pending)
+                if c.favorite_down.is_some() { pending.push(.FavoriteShort { button }) }
+                c.favorite_down = .None
+            }
             if key == 8 && c.back_down.is_some() {
                 c.hold(now, mut pending)
                 if c.back_down.is_some() { pending.push(.Back) }
