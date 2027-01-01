@@ -134,3 +134,17 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
 - **Phase B (M7–M8):** Offene Fahrzeugnachweise klären (`HU_NBT`/`NEXT`-Foto, NBT-WLAN-Hardware, OBD2/ENET-Adaptermodell), QNX-6.5-x86-Cross-Toolchain aufsetzen und `core`, `idrive_hmi` sowie `proto_carwith` nach C/C++ unter `targets/nbt_qnx65_x86/` portieren (inkl. Parity-Tests).
 - **Danach (später):** M4 (Android Auto) und M5 (Apple CarPlay) ergänzen.
 - `docs/research/` blieb unverändert. Keine realen Fahrzeug- oder Smartphone-Verbindungen getestet.
+
+## 2027-01-01 – Antigravity (M7-Nachweise aktualisiert – HyperOS-Build, OBDLink CX, Cockpitfoto)
+
+**Dokumentierte Fakten in [`docs/ZIELKLAERUNG.md`](ZIELKLAERUNG.md) (Fotos wegen persönlicher Daten nicht ins Repo übernommen):**
+- **Xiaomi-Build:** HyperOS **`4.0.36.0`**, vollständiger Build **`4.0.36.0.XEOCNXM.D02`** (China-ROM `CNXM`, Systemsprache Deutsch).
+- **Adapter:** **`OBDLink CX`** (Bluetooth-BLE-OBD2). Geeignet für Diagnose/Codierung (z. B. `HU_NBT`-Prüfung per BimmerCode/BimmerLink), **nicht ENET-fähig** – für Read-Only-Pre-Flight, Backup & Deploy in M7/M9 wird ein BMW-**ENET-Kabel** (OBD2 → RJ45) benötigt.
+- **Fahrzeug/Cockpit:** 8,8″-Widescreen im klassischen iDrive-4-(NBT)-Look sichtbar; Antenne vorhanden, internes NBT-WLAN noch unbestätigt („vllt“).
+- **Blood-Toolchain:** Als belegt markiert (`Blood 0.0.29`, `#60aab0c7`).
+
+**Noch offen vor M9 am Fahrzeug:**
+- Foto von `Navigation → Optionen → Version der Navigationsdaten` (`NEXT`) bzw. Steuergeräte-Auslesung (`HU_NBT`).
+- Klärung internes NBT-WLAN und Beschaffung eines ENET-Kabels (OBD2 → RJ45).
+- Realer Laptop-Verbindungstest mit dem Xiaomi (`4.0.36.0.XEOCNXM.D02`).
+- `docs/research/` blieb unverändert.
