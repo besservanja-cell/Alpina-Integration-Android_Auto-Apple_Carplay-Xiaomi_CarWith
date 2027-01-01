@@ -197,6 +197,23 @@ void test_iccoa_wire_and_handover() {
     carwith::CarLifeInput click = carwith::map_key(hmi::Key::Select, carwith::InputMode::VirtualCursor, cursor);
     CHECK(carwith::encode_iccoa_input(click, has, encoded) == carwith::WireError::None && has);
 
+    // HU_NBT HAL stub invariants (valinet/nbt-aacp Z-order and 0xF3 audio gating).
+    qnx_hal::QnxScreenDisplay disp;
+    CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_BEHIND_POPUP);
+    disp.select(core::Source::Projection);
+    CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_PROJECTION);
+    disp.select(core::Source::Oem);
+    CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_BEHIND_POPUP);
+
+    qnx_hal::QnxIoAudioOut aud;
+    core::AudioPcm pcm{0, qnx_hal::NBT_AUDIO_SAMPLE_RATE_HZ, 2, {1, -1}};
+    aud.route(core::Source::Projection);
+    CHECK(aud.play(pcm));
+    CHECK(aud.played_packets() == 0); // Must stay gated until source 0xF3 is active.
+    aud.set_online_ent_active(true);
+    CHECK(aud.play(pcm));
+    CHECK(aud.played_packets() == 1);
+
     // POSIX monotonic clock smoke check.
     qnx_hal::QnxMonotonicClock clk;
     (void)clk.monotonic_ms();

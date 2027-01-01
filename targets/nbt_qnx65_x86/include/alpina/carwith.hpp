@@ -14,6 +14,15 @@ const uint16_t NBT_WIDTH = 1280;
 const uint16_t NBT_HEIGHT = 480;
 const uint8_t NBT_FPS = 60;
 
+// Baidu CarLife TCP ports documented in `wangxso/mcarplay`.
+const uint16_t CARLIFE_PORT_CMD = 7240;
+const uint16_t CARLIFE_PORT_VIDEO = 8240;
+const uint16_t CARLIFE_PORT_MEDIA_AUDIO = 9240;
+const uint16_t CARLIFE_PORT_TTS_AUDIO = 9241;
+const uint16_t CARLIFE_PORT_VOICE = 9242;
+const uint16_t CARLIFE_PORT_INPUT = 9340;
+const uint16_t CARLIFE_PORT_AUX_UNVERIFIED = 9440;
+
 const size_t CTRL_HEADER_LEN = 8;
 const size_t MEDIA_HEADER_LEN = 12;
 const size_t MAX_CTRL_PAYLOAD = 65536;

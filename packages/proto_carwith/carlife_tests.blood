@@ -316,15 +316,15 @@ test "carlife session runs over 6 simulated forwarded tcp lanes with zero leaked
         let opts = std.sys.ListenOptions { backlog: 1 }
         let l_cmd = std.sys.Net.listen(std.sys.SocketAddr.localhost(7240), opts)?
         defer std.sys.Net.close_quiet(move l_cmd)
-        let l_vid = std.sys.Net.listen(std.sys.SocketAddr.localhost(7241), opts)?
+        let l_vid = std.sys.Net.listen(std.sys.SocketAddr.localhost(8240), opts)?
         defer std.sys.Net.close_quiet(move l_vid)
-        let l_med = std.sys.Net.listen(std.sys.SocketAddr.localhost(7242), opts)?
+        let l_med = std.sys.Net.listen(std.sys.SocketAddr.localhost(9240), opts)?
         defer std.sys.Net.close_quiet(move l_med)
-        let l_tts = std.sys.Net.listen(std.sys.SocketAddr.localhost(7243), opts)?
+        let l_tts = std.sys.Net.listen(std.sys.SocketAddr.localhost(9241), opts)?
         defer std.sys.Net.close_quiet(move l_tts)
-        let l_mic = std.sys.Net.listen(std.sys.SocketAddr.localhost(7244), opts)?
+        let l_mic = std.sys.Net.listen(std.sys.SocketAddr.localhost(9242), opts)?
         defer std.sys.Net.close_quiet(move l_mic)
-        let l_tch = std.sys.Net.listen(std.sys.SocketAddr.localhost(7245), opts)?
+        let l_tch = std.sys.Net.listen(std.sys.SocketAddr.localhost(9340), opts)?
         defer std.sys.Net.close_quiet(move l_tch)
 
         provide { transport.ForwardedTcp(default_ports()), FakeBoard, FakeInput } {

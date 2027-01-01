@@ -175,3 +175,15 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
 - Offene Fahrzeugnachweise (`NEXT`/`HU_NBT`, internes WLAN) + realer USB-Laptop-Test mit dem Xiaomi (`4.0.36.0.XEOCNXM.D02`).
 - QNX-6.5-SDP-Cross-Compile & `#ifdef __QNXNTO__`-HAL-Anbindung.
 - `docs/research/` blieb unverändert. Keine realen Fahrzeug- oder Smartphone-Verbindungen getestet.
+
+## 2027-01-01 – Antigravity (Primärquellen-Abgleich Teil 1 – Ports, `HU_NBT`-HAL & ADB-Helper)
+
+**Eingearbeitete belegte Details aus der Perplexity-Recherche (Teil 1 bis Abschnitt 2.4):**
+- **CarLife-TCP-Ports (`wangxso/mcarplay`):** `default_ports()` in `packages/proto_carwith/carlife_wire.blood`, `carlife_tests.blood` und `CARLIFE_PORT_*`-Konstanten in `targets/nbt_qnx65_x86/include/alpina/carwith.hpp` auf `7240, 8240, 9240, 9241, 9242, 9340` umgestellt (`9440` als unverifiziert dokumentiert).
+- **`HU_NBT`-HAL (`valinet/nbt-aacp`):** `qnx_hal.hpp`, `qnx_hal_stub.cpp` und `parity_tests.cpp` auf die realen BMW-/NVIDIA- und A2I-Konstanten ausgerichtet (`libnmsdk.so`, `libKD.so`, `libwal_nvidia.so`, `INvVideo::VideoDecode`, Fenster `1024`/`1052`, Z-Order `64`/`256`/`300`, `input_multich_0` gegated auf Quelle `0xF3`, `0xF6`, TTS `0xB8`).
+- **USB-/ADB-Testskript:** [`scripts/carwith_adb_forward.sh`](../scripts/carwith_adb_forward.sh) ergänzt (Transport-Vortest mit `adb forward` und `--remove`, inkl. ehrlichem Hinweis).
+- **Doku:** `docs/protocols/XIAOMI_CARWITH.md`, `packages/proto_carwith/README.md` und `targets/nbt_qnx65_x86/README.md` aktualisiert (`ft-app`-RFCOMM-IDs, `MiAuto` fehlendes `icar-sdk.dex`/ARM64-Grenze, AOA-VID/PIDs `0x18D1`/`0x2D00–0x2D05`).
+
+**Noch offen:**
+- Zweite Hälfte der Perplexity-Antwort wurde bei **2.4 („- Weitergabe “)** abgeschnitten → **2.4, 2.5 (USB vs. ENET) und Frage 3 (BimmerCode / Marvell SD8688)** noch nachreichen.
+- `docs/research/` blieb unverändert.

@@ -6,12 +6,18 @@ namespace alpina {
 namespace qnx_hal {
 
 QnxScreenDisplay::QnxScreenDisplay()
-    : active_source_(core::Source::Oem), presented_frames_(0) {}
+    : active_source_(core::Source::Oem),
+      z_order_(NBT_ZORDER_BEHIND_POPUP),
+      presented_frames_(0) {}
 
 void QnxScreenDisplay::select(core::Source source) {
     active_source_ = source;
+    z_order_ = (source == core::Source::Projection) ? NBT_ZORDER_PROJECTION : NBT_ZORDER_BEHIND_POPUP;
 #ifdef __QNXNTO__
-    // Bind QNX 6.5 Screen / GF layer visibility switch on HU_NBT here.
+    // Bind HU_NBT window/Z-order control via /opt/sys/lib/libwal_nvidia.so:
+    //   WalHmiInterface::setWindowPositionAndSize(...)
+    //   WalHmiInterface::setZOrder(NBT_WINDOW_VIDEO or NBT_WINDOW_EARLYVIDEO, z_order_)
+    //   WalHmiInterface::setVisible(...)
 #endif
 }
 
@@ -22,29 +28,39 @@ bool QnxScreenDisplay::present(const core::VideoFrame& frame) {
     }
     ++presented_frames_;
 #ifdef __QNXNTO__
-    // Submit H.264 access unit to HU_NBT hardware decoder / Screen buffer here.
+    // Bind HU_NBT video interface via /lib/libnmsdk.so and /lib/libKD.so:
+    //   CNvVideoBase / INvVideo: VideoOpen -> VideoConfigure -> VideoDecode (method 6, H.264) / VideoFrame -> VideoRenderFrame
 #endif
     return true;
 }
 
 QnxIoAudioOut::QnxIoAudioOut()
-    : active_source_(core::Source::Oem), played_packets_(0) {}
+    : active_source_(core::Source::Oem),
+      source_f3_active_(false),
+      played_packets_(0) {}
+
+void QnxIoAudioOut::set_online_ent_active(bool active) {
+    source_f3_active_ = active;
+}
 
 void QnxIoAudioOut::route(core::Source source) {
     active_source_ = source;
 #ifdef __QNXNTO__
-    // Switch io-audio routing/ducking focus on HU_NBT here.
+    // Bind BMW Audiomanager / A2I client (MOST ConnectionMaster 0x100E, FBlock 0x03).
+    // `input_multich_0` (44.1 kHz, 16-bit, 8ch) is shared with Music Collection/CD/USB:
+    // open it only when source 0xF3 (Online Entertainment) is active.
 #endif
 }
 
 bool QnxIoAudioOut::play(const core::AudioPcm& pcm) {
     (void)pcm;
-    if (active_source_ != core::Source::Projection) {
+    if (active_source_ != core::Source::Projection || !source_f3_active_) {
         return true;
     }
     ++played_packets_;
 #ifdef __QNXNTO__
-    // Write interleaved LE i16 PCM frames via snd_pcm_plugin_write here.
+    // Write interleaved LE i16 PCM into A2I `input_multich_0` (L/R channels 0/1 & 2/3, zero 4..7)
+    // or use `input_stereo_3` (interrupting connection 0xB8) for TTS when another source owns focus.
 #endif
     return true;
 }
@@ -52,7 +68,7 @@ bool QnxIoAudioOut::play(const core::AudioPcm& pcm) {
 bool QnxIdriveInput::poll(core::InputEvent& out_event) {
     (void)out_event;
 #ifdef __QNXNTO__
-    // Poll BMW HU_NBT HMI / MOST / CAN controller queue with PDC/MENU priority.
+    // Monitor MOST rotary/controller traffic (`nbt_knob` pattern) and coordinate with iDrive HMI state.
 #endif
     return false;
 }

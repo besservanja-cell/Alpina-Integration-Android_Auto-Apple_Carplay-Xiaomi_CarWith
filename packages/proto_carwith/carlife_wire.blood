@@ -61,8 +61,10 @@ pub fn CarLifeChannel.is_media(c: CarLifeChannel) -> bool {
     }
 }
 
+/// Default Baidu CarLife TCP ports documented in `wangxso/mcarplay`.
+/// A 7th port (`9440`) is also listed there, though its role is not yet verified.
 pub fn default_ports() -> Vec<u16> {
-    [7240, 7241, 7242, 7243, 7244, 7245]
+    [7240, 8240, 9240, 9241, 9242, 9340]
 }
 
 /// Wire message type identifiers covering CarLife control, media, and input.

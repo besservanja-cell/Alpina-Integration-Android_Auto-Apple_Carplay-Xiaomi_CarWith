@@ -5,7 +5,7 @@ Spezifikation: [`docs/protocols/XIAOMI_CARWITH.md`](../../docs/protocols/XIAOMI_
 
 ## Umgesetzt in M3a (Baidu CarLife – USB / Forwarded TCP)
 - **`carlife_wire.blood`:**
-  - 6 logische Kanäle (`Cmd`, `Video`, `MediaAudio`, `TtsAudio`, `Mic`, `Touch`) auf 1-basierten Transportspuren (Standardports `7240–7245`).
+  - 6 logische Kanäle (`Cmd`, `Video`, `MediaAudio`, `TtsAudio`, `Mic`, `Touch`) auf 1-basierten Transportspuren (Ports `7240`, `8240`, `9240`, `9241`, `9242`, `9340` laut `wangxso/mcarplay`; ein 7. Kanal `9440` ist dort ebenfalls gelistet, seine Funktion aber noch nicht belegt).
   - Streng begrenztes Framing (Control 8-Byte-BE-Header max. 64 KiB, Media 12-Byte-BE-Header max. 2 MiB), Streaming-`ChannelDecoder` für beliebige TCP-Splits und zusammengefasste Frames.
   - `FeatureConfig` auf Basis von **`std.SecureMap<str, str>`** (SipHash-1-3) gegen HashDoS bei untrusted Netzwerkdaten.
 - **`input_mapper.blood`:**
@@ -24,6 +24,8 @@ Spezifikation: [`docs/protocols/XIAOMI_CARWITH.md`](../../docs/protocols/XIAOMI_
   - Nutzt die gemeinsamen Video-/Audio-/Input-Pipeline-Typen aus M3a (`VideoConfig`, `AudioConfig`, `decode_pcm_i16`, `InputMode`, `Cursor`, `map_key`).
   - Sofortiges `SessionPause` bei `PDC`/`Reverse`/`Warning`/`MENU` (auch während Discovery/Handover/Handshake); `SessionResume` erst nach erneutem `BackLong`.
   - Sauberer Fallback nach `Idle` mit lesbarer Fehlermeldung (ohne Klartext-Passphrase) bei Discovery-Timeout, Handshake-Timeout, Abbruch, ungültigem Handover oder fehlendem WLAN.
+
+> **Hinweis zu `PiggyBackBayonet/MiAuto`:** Im Repository fehlt das proprietäre `app/libs/icar-sdk.dex` (nur Compile-Stubs), und 32-bit-x86-Headunits können das SDK nicht ausführen. Deshalb bleibt **Baidu CarLife** der primäre offene Pfad für `HU_NBT` (QNX 6.5 x86).
 
 ## Capabilities
 - `caps: [.Net]`, `test_caps: [.Net]` (Capability-Obergrenze für die Abhängigkeit `transport`; die Protokolllogik selbst nutzt nur `transport.Link`, `transport.BleDiscovery` und `transport.WifiAp` ohne direktes `std.sys.Net`).
