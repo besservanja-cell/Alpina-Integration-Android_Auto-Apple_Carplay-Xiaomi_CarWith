@@ -1,0 +1,5 @@
+Package {
+    name: "proto_carplay"
+    caps: []
+    test_caps: []
+}

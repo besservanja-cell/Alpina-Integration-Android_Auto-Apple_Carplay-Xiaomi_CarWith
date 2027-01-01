@@ -1,0 +1,5 @@
+Package {
+    name: "idrive_hmi"
+    caps: []
+    test_caps: []
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "proto_android_auto"
+    caps: []
+    test_caps: []
+}

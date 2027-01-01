@@ -1,0 +1,6 @@
+namespace proto_android_auto
+
+test "proto_android_auto harness" {
+    let value: u8 = 1
+    assert value + 1 == 2
+}

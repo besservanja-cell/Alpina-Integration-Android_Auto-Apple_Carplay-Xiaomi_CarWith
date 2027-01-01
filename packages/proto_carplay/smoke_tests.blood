@@ -1,0 +1,6 @@
+namespace proto_carplay
+
+test "proto_carplay harness" {
+    let value: u8 = 1
+    assert value + 1 == 2
+}

@@ -35,3 +35,10 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
 
 **Nächster offener Punkt (Übergabe an OpenAI Codex):**
 - **Meilenstein M0** aus [`docs/PLAN.md`](PLAN.md) starten: Blood (`anomalyco/blood`) installieren, `skills/blood/SKILL.md` lesen, `workspace.blood` + minimale `packages/*/package.blood` (mit minimalen `caps`) anlegen und `blood check`, `blood test`, `blood lint` grün laufen lassen. Danach mit **M1** (`core` + `idrive_hmi` inkl. `pkg/verify`) weitermachen.
+
+## 2027-01-01 – OpenAI Codex (M0 abgeschlossen)
+
+- Blood **0.0.29** (`#60aab0c7`, Store `#0a10e4f8`) installiert und in `workspace.blood` festgeschrieben. Offiziellen Blood-Skill vor dem ersten Quelltext gelesen. Linux x86-64 mit Clang 19.1.7.
+- Acht Pakete unter `packages/*` mit `caps: []`, `test_caps: []` und je einem Minimaltest. `blood check`, `blood test` (8/8 nativ), `blood test --engine vm` (8/8) und `blood lint` erfolgreich. Cache-Ausschluss mit `git check-ignore` geprüft.
+- In dieser Cloud-Instanz vor dem Testen `export PATH="/workspace/.blood/bin:/workspace/llvm/usr/lib/llvm-19/bin:$PATH"` ausführen. Beide Installationen liegen außerhalb des Checkouts.
+- Als Nächstes M1 für `core` und `idrive_hmi` mit Service-Fakes und `verify`.

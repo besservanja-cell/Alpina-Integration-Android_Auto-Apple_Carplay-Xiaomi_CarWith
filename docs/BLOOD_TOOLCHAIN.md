@@ -8,7 +8,7 @@ Kurzanleitung für die Entwicklung von **Phase A** mit der Programmiersprache **
 
 - **Offizielle Quelle:** `https://github.com/anomalyco/blood`
 - **Installation (Linux / macOS):**
-  - Offiziellen Installer (`tools/install/install.sh` aus `anomalyco/blood`) vor dem Ausführen prüfen und installieren; installiert nach `~/.blood/bin`.
+  - Im Checkout von `anomalyco/blood` den offiziellen Installer `tools/install/install.sh` prüfen und `sh tools/install/install.sh --version 0.0.29` ausführen. Das entspricht der in `workspace.blood` festgelegten Version.
   - Voraussetzungen (Linux): `glibc 2.27+`, `Clang 16+` (siehe aktuelle Blood-README).
   - Danach `export PATH="$HOME/.blood/bin:$PATH"` und `blood --version` prüfen.
 - **Pflicht für Coding-Agenten:** Vor dem Schreiben von Blood-Code unbedingt die aktuelle **`skills/blood/SKILL.md`** aus dem `anomalyco/blood`-Repository lesen (inkl. Hinweis auf Sprachregeln, Fallstricke und aktuelle CLI-Flags), da sich Pre-Alpha-APIs zwischen Releases ändern können.
@@ -44,6 +44,8 @@ Blood strukturiert Multi-Package-Projekte über Manifeste:
 
 ## 3. Empfohlener Entwickler-Workflow (Inner Loop)
 
+Die folgenden Befehle im Repository-Stamm ausführen, damit alle acht Pakete erfasst werden.
+
 1. **Vor neuem Code suchen (keine Doppel-Implementierung):**
    - `blood pkg search <keyword>` (lokale/offizielle Pakete prüfen)
    - `blood map --sig 'std.*<keyword>*'` (vorhandene Stdlib-Funktionen prüfen)
@@ -52,6 +54,7 @@ Blood strukturiert Multi-Package-Projekte über Manifeste:
    - Für Zustandsmaschinen (insbesondere M1 `core` / `idrive_hmi`): Property-Tests und Model Checking über `pkg/verify`.
 3. **Abschluss-Gate vor dem Commit:**
    - `blood check`
+   - `blood test`
    - `blood lint`
    - `blood build` (sobald Binaries wie `nbt_sim` oder `deployer` existieren)
 
