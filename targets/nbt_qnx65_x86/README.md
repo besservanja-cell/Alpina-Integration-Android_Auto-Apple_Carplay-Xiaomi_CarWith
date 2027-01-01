@@ -1,13 +1,32 @@
-# `targets/nbt_qnx65_x86` – Phase B Zielplattform
+# `targets/nbt_qnx65_x86` – Phase B Zielplattform (C++11)
 
-Zielverzeichnis für die spätere Portierung auf das reale **BMW NBT / iDrive 4 (QNX 6.5 auf 32-bit x86)** im Alpina B3 (2013) – Meilensteine **M7–M9** in [`docs/PLAN.md`](../../docs/PLAN.md).
+Zielverzeichnis für die Portierung auf das reale **BMW NBT / iDrive 4 (QNX 6.5 auf 32-bit x86)** im Alpina B3 (2013) – Meilensteine **M7–M9** in [`docs/PLAN.md`](../../docs/PLAN.md).
 
-## Geplante Inhalte (erst nach Phase A)
-- QNX-6.5-x86-Cross-Compile-Konfiguration (C/C++).
-- Portierte Protokoll-Cores und Zustandsmaschinen (mit Parity-Tests gegen die Blood-Referenz aus `packages/`).
-- NBT-HAL: QNX Screen / Hardware-Video-Decoding, `io-audio` & Mikrofon, BMW HMI & iDrive-4-Controller (`PDC`/Rückfahrkamera-Vorrang), USB / WLAN / BT.
-- Verpackungs- und Manifest-Definition (SHA-256) für den sicheren Deployer (`packages/deployer`).
+## Umgesetzt in M8 (portabler C++11-Kern & Parity-Suite)
+Strikter C++11-Standard (`-std=c++11 -Wall -Wextra -Werror -pedantic`), 32-bit-sicher, ohne externe Abhängigkeiten:
+- **`include/alpina/core.hpp` & `src/core.cpp`:** 1-zu-1-Portierung von `packages/core` (`SessionState`, `SessionEvent`, `InputEvent`, HAL-Interfaces `IDisplay`/`IAudioOut`/`IMicIn`/`IInputSource`/`IClock`/`ILog`, `Session::next`/`dispatch`/`present`/`play` mit sofortigem `PDC`/`Reverse`/`Warning`/`MENU`-Vorrang).
+- **`include/alpina/idrive_hmi.hpp` & `src/idrive_hmi.cpp`:** 1-zu-1-Portierung von `packages/idrive_hmi` (`Rotary`/`Dpad`, `translate`, `handle`, `poll`).
+- **`include/alpina/carwith.hpp` & `src/carwith.cpp`:** Gemeinsame iDrive-Pipeline (`InputMode`, auf `0..1279 × 0..479` geklemmter `Cursor`, `map_key`, `decode_pcm_i16`), Baidu-CarLife-Framing (`ChannelDecoder`) sowie ICCOA-CarLink-Wireless (`WifiHandover::validate`, `IccoaDecoder`, `encode_iccoa_input`).
+- **`include/alpina/qnx_hal.hpp` & `src/qnx_hal_stub.cpp`:** QNX-6.5-HAL-Adapter-Stubs mit `#ifdef __QNXNTO__`-Einstiegspunkten und POSIX-`clock_gettime(CLOCK_MONOTONIC)`.
+- **`include/alpina/replay.hpp`, `src/replay.cpp` & `src/main.cpp`:** CLI `alpina_carwith_nbt` (`--version`, `--replay <oem.json>`).
+- **`tests/parity_tests.cpp`:** 5 Parity-Tests inkl. vollständigem 19-Ereignis-Replay gegen `packages/nbt_sim/examples/oem.json` (identisch mit Blood `nbt_sim`).
+- **`cmake/toolchain-qnx65-x86.cmake`:** Cross-Compile-Toolchain-Vorlage für ein legitim installiertes QNX-6.5-SDP (`QNX_HOST`, `QNX_TARGET`, `qcc -Vgcc_ntox86`).
+- **[`scripts/package_nbt_bundle.sh`](../../scripts/package_nbt_bundle.sh):** Erstellt das Deploy-Bundle mit deterministischer `SHA256SUMS`-Datei.
 
-## Referenzprojekte für Phase B
+## Bauen & Prüfen (Linux-Host)
+```bash
+cmake -S targets/nbt_qnx65_x86 -B build/nbt_qnx65_x86 -DCMAKE_BUILD_TYPE=Release
+cmake --build build/nbt_qnx65_x86 -j
+ctest --test-dir build/nbt_qnx65_x86 --output-on-failure
+./build/nbt_qnx65_x86/alpina_carwith_nbt --replay packages/nbt_sim/examples/oem.json
+./scripts/package_nbt_bundle.sh build/nbt_qnx65_x86/alpina_carwith_nbt build/nbt_bundle
+```
+
+## Noch offen vor dem Einsatz im Fahrzeug (M7–M9)
+- Legitimes QNX-6.5-SDP-Cross-Compile (`-DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-qnx65-x86.cmake`).
+- Anbindung der `#ifdef __QNXNTO__`-Stellen an Screen/GF, `io-audio`, iDrive-4-/CAN-Input und realen USB-/WLAN-Transport.
+- Offene Fahrzeugnachweise in [`docs/ZIELKLAERUNG.md`](../../docs/ZIELKLAERUNG.md) (`NEXT`/`HU_NBT`-Bestätigung, internes WLAN, autorisierter Transferweg).
+
+## Referenzprojekte
 - `valinet/nbt-aacp`
 - `JayJay3071/nbt-android-auto`

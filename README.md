@@ -4,8 +4,8 @@ Projekt zur nativen Integration von **Xiaomi CarWith** (Priorität 1), **Android
 
 ## Status
 
-- **Phase A (Fokus Xiaomi CarWith + Deployer)** ist auf dem Linux-Host geprüft: [Session/HAL](packages/core/README.md), [iDrive-Bedienung](packages/idrive_hmi/README.md), [NBT-Simulator](packages/nbt_sim/README.md) (**M2**), [Transport](packages/transport/README.md) & [Xiaomi CarWith](packages/proto_carwith/README.md) (Baidu CarLife **M3a** + ICCOA CarLink Wireless **M3b**) sowie der [Read-Only Pre-Flight & Deployer-Core](packages/deployer/README.md) (**M6**). Der Simulator startet nach der [Installation](docs/BLOOD_TOOLCHAIN.md) mit `blood run nbt_sim.main`.
-- **Bewusst zurückgestellt:** **M4** (Android Auto) und **M5** (Apple CarPlay) werden erst ergänzt, nachdem **Xiaomi CarWith** vollständig läuft und erprobt ist. Als Nächstes folgen der reale Laptop-Verbindungstest mit dem **Xiaomi 18 Pro Max (China-ROM)** sowie **Phase B (M7–M8)**: Fahrzeugnachweise & Portierung nach C/C++ für QNX 6.5 x86.
+- **Phase A (Blood)** ist für den Fokus **Xiaomi CarWith + Deployer** auf dem Linux-Host geprüft (`48/48` Tests, `0` Lint-Befunde): [Session/HAL](packages/core/README.md), [iDrive-Bedienung](packages/idrive_hmi/README.md), [NBT-Simulator](packages/nbt_sim/README.md) (**M2**), [Transport](packages/transport/README.md) & [Xiaomi CarWith](packages/proto_carwith/README.md) (**M3a/M3b**) sowie [Read-Only Pre-Flight & Deployer-Core](packages/deployer/README.md) (**M6**).
+- **Phase B (C++11-Kern, M8-Vorbereitung)** ist unter [`targets/nbt_qnx65_x86/`](targets/nbt_qnx65_x86/README.md) portiert und mit Parity-Tests (`19/19` `oem.json`-Ereignisse identisch mit Blood) sowie `SHA256SUMS`-Bundling geprüft. **M4** (Android Auto) und **M5** (Apple CarPlay) sind bewusst zurückgestellt, bis Xiaomi CarWith läuft.
 - **2-Phasen-Ansatz:**
   1. **Phase A (`packages/`):** Host-First-Entwicklung, Protokoll-Cores, Simulator (`nbt_sim`) und Read-Only-Deployer in **Blood** (`anomalyco/blood`).
   2. **Phase B (`targets/nbt_qnx65_x86/`):** Portierung der verifizierten Module auf **C/C++ für BMW NBT / QNX 6.5 x86**.

@@ -148,3 +148,30 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
 - Klärung internes NBT-WLAN und Beschaffung eines ENET-Kabels (OBD2 → RJ45).
 - Realer Laptop-Verbindungstest mit dem Xiaomi (`4.0.36.0.XEOCNXM.D02`).
 - `docs/research/` blieb unverändert.
+
+## 2027-01-01 – Antigravity (M8 abgeschlossen – C++11-Portierung für QNX 6.5 x86 & Parity-Tests)
+
+**Was wurde gemacht:**
+- **`targets/nbt_qnx65_x86/`** (striktes C++11 `-std=c++11 -Wall -Wextra -Werror -pedantic`, 32-bit-sicher, ohne externe Abhängigkeiten):
+  - `core.hpp/.cpp`: 1-zu-1-Portierung von `packages/core` (Session-FSM inkl. `PDC`/`Reverse`/`Warning`/`MENU`-Vorrang und HAL-Schnittstellen).
+  - `idrive_hmi.hpp/.cpp`: 1-zu-1-Portierung von `packages/idrive_hmi` (`Rotary`/`Dpad`, `translate`, `handle`, `poll`).
+  - `carwith.hpp/.cpp`: Shared Input-Pipeline (`Cursor` `0..1279 × 0..479`, `map_key`, `decode_pcm_i16`), Baidu-CarLife-Framing (`ChannelDecoder`) und ICCOA-CarLink-Wireless (`WifiHandover::validate`, `IccoaDecoder`, `encode_iccoa_input`).
+  - `qnx_hal.hpp` / `qnx_hal_stub.cpp`: QNX-6.5-HAL-Stubs mit `#ifdef __QNXNTO__`-Einstiegspunkten und POSIX-`clock_gettime(CLOCK_MONOTONIC)`.
+  - `replay.hpp/.cpp` & `main.cpp`: `alpina_carwith_nbt` (`--version`, `--replay <oem.json>`).
+  - `tests/parity_tests.cpp`: 5 Parity-Tests inkl. `CHECK()`-Makro (auch im Release-Build aktiv) und 19-Ereignis-Replay gegen `packages/nbt_sim/examples/oem.json`.
+  - `CMakeLists.txt` und `cmake/toolchain-qnx65-x86.cmake` (`QNX_HOST`, `QNX_TARGET`, `qcc -Vgcc_ntox86`).
+- **[`scripts/package_nbt_bundle.sh`](../scripts/package_nbt_bundle.sh):** Verpackt `alpina_carwith_nbt` + Beispielkonfiguration mit deterministischer `SHA256SUMS`.
+- `targets/nbt_qnx65_x86/README.md` und Root-`README.md` aktualisiert.
+
+**Testergebnisse:**
+- CMake Release-Build (`GCC 13.3.0`, `-Werror -pedantic`): ✅ 0 Warnungen
+- `ctest --output-on-failure`: `1/1` (`alpina_parity_tests`, 5/5 Prüfblöcke bestanden)
+- `./build/nbt_qnx65_x86/alpina_carwith_nbt --replay packages/nbt_sim/examples/oem.json`: `C++ Parity Replay OK (19 events)`
+- `package_nbt_bundle.sh` + `sha256sum -c SHA256SUMS`: ✅ OK
+- Blood 0.0.29 (`--frozen`): `check` ok, `test` 48/48 bestanden, `lint` 0 Befunde
+
+**Offene Punkte / Nächste Schritte:**
+- Perplexity-Detailrecherche zu HyperOS-4-CarLife/ICCOA-Wire-Details, realen `HU_NBT`/QNX-6.5-HAL-APIs und BimmerCode/BimmerLink-WLAN-Prüfpunkten für `OBDLink CX`.
+- Offene Fahrzeugnachweise (`NEXT`/`HU_NBT`, internes WLAN) + realer USB-Laptop-Test mit dem Xiaomi (`4.0.36.0.XEOCNXM.D02`).
+- QNX-6.5-SDP-Cross-Compile & `#ifdef __QNXNTO__`-HAL-Anbindung.
+- `docs/research/` blieb unverändert. Keine realen Fahrzeug- oder Smartphone-Verbindungen getestet.
