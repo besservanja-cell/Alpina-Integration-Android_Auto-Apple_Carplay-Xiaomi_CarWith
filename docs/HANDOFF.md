@@ -185,5 +185,17 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
 - **Doku:** `docs/protocols/XIAOMI_CARWITH.md`, `packages/proto_carwith/README.md` und `targets/nbt_qnx65_x86/README.md` aktualisiert (`ft-app`-RFCOMM-IDs, `MiAuto` fehlendes `icar-sdk.dex`/ARM64-Grenze, AOA-VID/PIDs `0x18D1`/`0x2D00–0x2D05`).
 
 **Noch offen:**
-- Zweite Hälfte der Perplexity-Antwort wurde bei **2.4 („- Weitergabe “)** abgeschnitten → **2.4, 2.5 (USB vs. ENET) und Frage 3 (BimmerCode / Marvell SD8688)** noch nachreichen.
+- Offene Fahrzeugnachweise (`NEXT`/`HU_NBT`, Read-Only-Checkliste mit `OBDLink CX` in [`docs/ZIELKLAERUNG.md`](ZIELKLAERUNG.md)).
 - `docs/research/` blieb unverändert.
+
+## 2027-01-01 – Antigravity (Primärquellen-Abgleich Teil 2 – Kamera-Interlock & `OBDLink CX`-Checkliste)
+
+**Aus dem vollständigen Perplexity-PDF (Abschnitte 2.4–3.5) eingearbeitet (PDF nicht ins Repo kopiert):**
+- **`targets/nbt_qnx65_x86/`:**
+  - `qnx_hal.hpp` / `qnx_hal_stub.cpp`: `wal::WalListener`-Kamera-Stream-Interlock (`set_oem_video_active`, `can_show_projection`) gegen beobachtete Headunit-Resets bei unsicheren Übergängen sowie Konstanten für `700 ms` BackLong, `sensors.PDCStatus` (`1`/`2`), `NBT_GEAR_REVERSE = 2` und `/fs/ram3/nbt-aa-*`-Signale.
+  - `parity_tests.cpp`: Prüfungen für das Kamera-Stream-Interlock (Projektion bleibt hinter Popup & verwirft Frames, solange OEM-Kamera-Video aktiv ist).
+- **[`docs/ZIELKLAERUNG.md`](ZIELKLAERUNG.md):**
+  - 5-Schritte-Read-Only-Prüfablauf mit **`iDrive` + `OBDLink CX`** (ohne Codierung, ohne Neukauf).
+  - Klarstellung zu `HU_NBT`-WLAN-Parametern vs. `HU_NBT2`/Evo, Marvell `SD8688-B1` / `uap0` / `uaputl`-Abfragen sowie Antennengrenzen (`valinet`).
+  - Fazit: **Kein vorschneller ENET-/Hardwarekauf nötig** (ENET allein öffnet keinen gesperrten SSH-Dienst).
+- `targets/nbt_qnx65_x86/README.md` aktualisiert. `docs/research/` blieb unverändert.

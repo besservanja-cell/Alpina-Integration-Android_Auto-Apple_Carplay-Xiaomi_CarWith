@@ -24,15 +24,23 @@ Stand: 2027-01-01. Die grundlegenden Projektentscheidungen sind getroffen; erste
 | Zielreihenfolge & Architektur | Prio 1 CarWith/CarLife + ICCOA CarLink + Deployer; M4 (AA) & M5 (CarPlay) zurückgestellt; Phase A in Blood, Phase B QNX 6.5 x86. | **Entschieden** (`docs/PLAN.md`, `docs/ARCHITECTURE.md`) |
 | Fahrzeug | Cockpitfoto zeigt Alpina B3 mit 8,8″-Widescreen und klassischer iDrive-4-(NBT)-Optik. **Noch fehlt** die Anzeige `Navigation → Optionen → Version der Navigationsdaten` (`NEXT`) bzw. eine lesende Steuergeräte-Auslesung (`HU_NBT`). | **Teilweise** (`NEXT`/`HU_NBT` vor M9 noch offen) |
 | Xiaomi Softwarestand | **Xiaomi HyperOS `4.0.36.0`**, vollständiger Build **`4.0.36.0.XEOCNXM.D02`** (belegt China-ROM `CNXM`, Systemsprache Deutsch). Erster realer Verbindungstest gegen `nbt_sim` / `proto_carwith` steht noch aus. | **Build belegt / Laptop-Test offen** |
-| Drahtloser Betrieb | Nutzerangabe: **Antenne ja**, internes NBT-WLAN noch unklar („WLAN vllt“). Muss lesend geprüft werden; USB bleibt bis dahin die verlässliche Baseline (alternativ USB-WLAN-Stick). | **Teilweise offen** (vor M7/M9) |
-| Adapter | **`OBDLink CX`** (Bluetooth-BLE-OBD2-Adapter). Gut für Diagnose & Codierung (z. B. `HU_NBT`-Prüfung per BimmerCode/BimmerLink), **aber nicht ENET-fähig** (kein Ethernet-over-OBD). Für Read-Only-Dateisystem-Pre-Flight, Backup & Deploy in M7/M9 wird ein BMW-**ENET-Kabel** (OBD2 → RJ45) benötigt. | **Geklärt (ENET-Kabel fehlt noch)** |
+| Drahtloser Betrieb | Nutzerangabe: **Antenne ja**, internes NBT-WLAN unklar („WLAN vllt“). **Wichtig:** BimmerCode-Parameter (`WLAN_STATUS`, `WLAN_MODUS`, `WLAN_SIGNAL_STRENGTH`) beweisen laut Primärbeleg weder Chip noch Antenne (`valinet`: selbst ohne Antenne teils schwaches SSID!). Stärkerer Nachweis wäre bei legitim vorhandenem Shell-Zugang der Chip **Marvell `SD8688-B1`** / Interface `uap0` (`/opt/conn/bin/uaputl -i uap0 sys_cfg_radio_ctl` & `sys_cfg_bss_status`). | **Offen (kein Hardwarekauf auf Verdacht)** |
+| Adapter | **`OBDLink CX`** (Bluetooth-BLE-OBD2, offiziell von BimmerCode/BimmerLink unterstützt). Gut zum **lesenden** Auslesen von `HU_NBT` und Fehlerspeicher, **kein** Ethernet-IP/ENET-Transport. **Wichtig:** Ein ENET-Kabel allein öffnet keinen gesperrten SSH-Dienst – deshalb vorerst **keinen Adapter auf Verdacht kaufen**. | **Geklärt (für Read-Only-Prüfung ausreichend)** |
 | Blood Toolchain | Offizielle Quelle `anomalyco/blood`, gepinnt auf **Blood `0.0.29`** (`#60aab0c7`) in `workspace.blood` (Linux/macOS/Windows/Wasm, **kein** QNX-6.5-x86-Target). | **Belegt** |
+
+## Konkreter Read-Only-Prüfablauf ohne Neukauf (`iDrive` + `OBDLink CX`)
+
+1. **iDrive ohne Adapter:** `Navigation → OPTION → Navigationssystem-Version` öffnen und vollständigen Kartennamen (`NEXT`) sowie `NBT_…`-Version notieren/fotografieren.
+2. **BimmerCode + `OBDLink CX` (nur lesen!):** Verbinden, **nichts codieren**, und die tatsächliche Steuergeräte-Kennung (`HU_NBT`) dokumentieren.
+3. **BimmerCode WLAN-Werte nur ablesen:** Falls in deiner CAFD vorhanden, aktuelle Werte von `HU_NBT → 3003` (`WLAN_STATUS`, `WLAN_MODUS`, `WLAN_SIGNAL_STRENGTH`) und `3000` (`ENT_MC_WLAN_STREAM_DMP*`) notieren – **nicht** mit `HU_NBT2`/Evo-Parametern (`WLAN_AP`, `WLAN_CLIENT`, `WLAN_WIFI_DIRECT`) verwechseln und nichts auf Verdacht ändern. (`WIFI_ENABLE`, `API_USB_VIDEO` und `ENT_BTAS_METADATA` sind keine belegten WLAN-Hardwareindikatoren.)
+4. **BimmerLink (nur lesen!):** Fehlerspeicher der HU auslesen, **nicht löschen**, und etwaige Fehlertexte festhalten.
+5. **Ehrliche Einordnung:** Das Ergebnis korrekt benennen („Codierung vorhanden/deaktiviert“ oder „Fehler gemeldet“) – **nicht** „WLAN-Hardware samt Antenne bestätigt“. Erst bei legitim vorhandenem Shell-Zugang liefern `uap0` / `Marvell SD8688-B1` und `/opt/conn/bin/uaputl -i uap0 sys_cfg_radio_ctl` bzw. `sys_cfg_bss_status` einen echten Hardwarebeleg.
 
 ## Vorlage für den ersten realen Verbindungstest (M3 – Xiaomi vs. `nbt_sim`)
 
-- **Testaufbau:** Xiaomi 18 Pro Max (China-ROM, Build: **`4.0.36.0.XEOCNXM.D02`**), Empfänger `nbt_sim` / `proto_carwith` (Commit: …), Protokoll (CarLife USB / ICCOA Wireless).
+- **Testaufbau:** Xiaomi 18 Pro Max (China-ROM, Build: **`4.0.36.0.XEOCNXM.D02`**), Laptop mit normalem USB-Kabel (`scripts/carwith_adb_forward.sh`), Protokoll (CarLife USB / ICCOA Wireless).
 - **Aktion und erwartetes Ergebnis:** Wenn …, dann …
-- **Beobachtung und Beleg:** Datum, tatsächliches Ergebnis (Bild/Auflösung, Audio, iDrive-Navigation, Abbruchverhalten), anonymisierte Quelle.
-- **Offene Punkte vor Phase B (QNX 6.5 x86):** `NEXT`/`HU_NBT`-Nachweis, internes WLAN bestätigen, ENET-Kabel (OBD2 → RJ45) beschaffen.
+- **Beobachtung und Beleg:** Datum, tatsächliches Ergebnis (erreichbare Ports, Bild/Auflösung, Audio, iDrive-Navigation, Abbruchverhalten), anonymisierte Quelle.
+- **Offene Punkte vor Phase B (QNX 6.5 x86):** `NEXT`/`HU_NBT`-Nachweis, erreichbarer CarWith-Transport am Laptop, legitimer Ausführungszugang zur HU.
 
 Grundlage ist der [Entscheidungsbaum der Recherche](research/perplexity_alpina_b3_nbt_xiaomi/12_ENTSCHEIDUNGSBAUM_UND_NAECHSTE_PRUEFUNGEN.md). Keine VIN oder persönlichen Gerätekennungen eintragen.

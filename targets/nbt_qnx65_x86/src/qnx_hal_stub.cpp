@@ -5,25 +5,45 @@
 namespace alpina {
 namespace qnx_hal {
 
+const char* const NBT_INPUT_FIFO_PATH = "/fs/ram3/nbt-aa-native/input.fifo";
+const char* const NBT_PDC_SIGNAL_PATH = "/fs/ram3/nbt-aa-pdc";
+const char* const NBT_GEAR_SIGNAL_PATH = "/fs/ram3/nbt-aa-gear";
+const char* const NBT_HIDDEN_SIGNAL_PATH = "/fs/ram3/nbt-aa-hidden";
+
 QnxScreenDisplay::QnxScreenDisplay()
     : active_source_(core::Source::Oem),
+      oem_video_active_(false),
       z_order_(NBT_ZORDER_BEHIND_POPUP),
       presented_frames_(0) {}
 
+void QnxScreenDisplay::update_z_order() {
+    z_order_ = can_show_projection() ? NBT_ZORDER_PROJECTION : NBT_ZORDER_BEHIND_POPUP;
+}
+
 void QnxScreenDisplay::select(core::Source source) {
     active_source_ = source;
-    z_order_ = (source == core::Source::Projection) ? NBT_ZORDER_PROJECTION : NBT_ZORDER_BEHIND_POPUP;
+    update_z_order();
 #ifdef __QNXNTO__
     // Bind HU_NBT window/Z-order control via /opt/sys/lib/libwal_nvidia.so:
     //   WalHmiInterface::setWindowPositionAndSize(...)
     //   WalHmiInterface::setZOrder(NBT_WINDOW_VIDEO or NBT_WINDOW_EARLYVIDEO, z_order_)
-    //   WalHmiInterface::setVisible(...)
+    //   WalHmiInterface::setVisible(can_show_projection())
+    // Note: keep projection hidden until wal::WalListener confirms BMW camera video ended
+    // to prevent headunit resets observed during unsafe stream transitions.
+#endif
+}
+
+void QnxScreenDisplay::set_oem_video_active(bool active) {
+    oem_video_active_ = active;
+    update_z_order();
+#ifdef __QNXNTO__
+    // Triggered by wal::WalListener observing BMW camera / EARLYVIDEO stream lifecycle.
 #endif
 }
 
 bool QnxScreenDisplay::present(const core::VideoFrame& frame) {
     (void)frame;
-    if (active_source_ != core::Source::Projection) {
+    if (!can_show_projection()) {
         return true;
     }
     ++presented_frames_;
@@ -68,7 +88,12 @@ bool QnxIoAudioOut::play(const core::AudioPcm& pcm) {
 bool QnxIdriveInput::poll(core::InputEvent& out_event) {
     (void)out_event;
 #ifdef __QNXNTO__
-    // Monitor MOST rotary/controller traffic (`nbt_knob` pattern) and coordinate with iDrive HMI state.
+    // Monitor MOST rotary/controller traffic (`nbt_knob` pattern) and read IPC signals:
+    //   - Input FIFO:  NBT_INPUT_FIFO_PATH  ("/fs/ram3/nbt-aa-native/input.fifo")
+    //   - BackLong:    NBT_BACK_LONG_THRESHOLD_MS (700 ms)
+    //   - PDC/Gear:    sensors.PDCStatus (1=on, 2=off), NBT_PDC_SIGNAL_PATH, NBT_GEAR_SIGNAL_PATH (2=reverse)
+    //   - Visibility:  NBT_HIDDEN_SIGNAL_PATH
+    // MENU hides projection and returns to iDrive (re-sending MENU after leaving TerminalUI if needed).
 #endif
     return false;
 }

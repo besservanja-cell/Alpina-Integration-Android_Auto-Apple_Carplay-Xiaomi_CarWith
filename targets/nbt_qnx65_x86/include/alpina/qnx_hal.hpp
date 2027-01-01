@@ -22,11 +22,28 @@ const uint8_t NBT_AUDIO_SOURCE_ONLINE_ENT = 0xF3;
 const uint8_t NBT_AUDIO_SOURCE_LEGACY = 0xF6;
 const uint8_t NBT_AUDIO_INTERRUPT_TTS = 0xB8;
 
+// Documented HU_NBT iDrive / PDC / camera-stream coordination constants (`valinet/nbt-aacp`).
+const uint32_t NBT_BACK_LONG_THRESHOLD_MS = 700;
+const int32_t NBT_PDC_STATUS_ON = 1;
+const int32_t NBT_PDC_STATUS_OFF = 2;
+const int32_t NBT_GEAR_REVERSE = 2;
+
+extern const char* const NBT_INPUT_FIFO_PATH;
+extern const char* const NBT_PDC_SIGNAL_PATH;
+extern const char* const NBT_GEAR_SIGNAL_PATH;
+extern const char* const NBT_HIDDEN_SIGNAL_PATH;
+
 /// HU_NBT BMW/NVIDIA display adapter stub (`/lib/libnmsdk.so`, `/lib/libKD.so`, `/opt/sys/lib/libwal_nvidia.so`).
+/// Includes an OEM camera-stream interlock modeling `wal::WalListener` to avoid headunit resets on unsafe transitions.
 class QnxScreenDisplay : public core::IDisplay {
 public:
     QnxScreenDisplay();
     void select(core::Source source);
+    void set_oem_video_active(bool active);
+    bool oem_video_active() const { return oem_video_active_; }
+    bool can_show_projection() const {
+        return active_source_ == core::Source::Projection && !oem_video_active_;
+    }
     bool present(const core::VideoFrame& frame);
 
     core::Source active_source() const { return active_source_; }
@@ -34,7 +51,10 @@ public:
     uint64_t presented_frames() const { return presented_frames_; }
 
 private:
+    void update_z_order();
+
     core::Source active_source_;
+    bool oem_video_active_;
     int32_t z_order_;
     uint64_t presented_frames_;
 };

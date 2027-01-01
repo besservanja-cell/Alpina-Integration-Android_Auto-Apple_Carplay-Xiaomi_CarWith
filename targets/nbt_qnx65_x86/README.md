@@ -8,11 +8,11 @@ Strikter C++11-Standard (`-std=c++11 -Wall -Wextra -Werror -pedantic`), 32-bit-s
 - **`include/alpina/idrive_hmi.hpp` & `src/idrive_hmi.cpp`:** 1-zu-1-Portierung von `packages/idrive_hmi` (`Rotary`/`Dpad`, `translate`, `handle`, `poll`).
 - **`include/alpina/carwith.hpp` & `src/carwith.cpp`:** Gemeinsame iDrive-Pipeline (`InputMode`, auf `0..1279 × 0..479` geklemmter `Cursor`, `map_key`, `decode_pcm_i16`), Baidu-CarLife-Framing (`ChannelDecoder`) sowie ICCOA-CarLink-Wireless (`WifiHandover::validate`, `IccoaDecoder`, `encode_iccoa_input`).
 - **`include/alpina/qnx_hal.hpp` & `src/qnx_hal_stub.cpp`:** QNX-6.5-HAL-Adapter-Stubs mit den belegten `HU_NBT`-Konstanten aus `valinet/nbt-aacp`:
-  - Video/Fenster: `/lib/libnmsdk.so`, `/lib/libKD.so`, `/opt/sys/lib/libwal_nvidia.so` (`CNvVideoBase`/`INvVideo`, `VideoDecode` Methode 6, `WalHmiInterface::setZOrder`, Fenster `1024=EARLYVIDEO` / `1052=VIDEO`, Stream `-28`, Z-Order `64`/`256`/`300`).
+  - Video/Fenster: `/lib/libnmsdk.so`, `/lib/libKD.so`, `/opt/sys/lib/libwal_nvidia.so` (`CNvVideoBase`/`INvVideo`, `VideoDecode` Methode 6, `WalHmiInterface::setZOrder`, Fenster `1024=EARLYVIDEO` / `1052=VIDEO`, Stream `-28`, Z-Order `64`/`256`/`300`) inkl. **`wal::WalListener`-Kamera-Interlock** (`set_oem_video_active`) gegen beobachtete Headunit-Resets bei unsicheren Stream-Übergängen.
   - Audio: BMW Audiomanager / A2I `input_multich_0` (44,1 kHz, 16-bit, 8ch, gegated auf Quelle `0xF3` Online Entertainment; `input_stereo_1` `0xF6`, TTS-Interrupt `input_stereo_3` `0xB8`).
-  - Input: MOST-`nbt_knob`-Muster + POSIX-`clock_gettime(CLOCK_MONOTONIC)`.
+  - Input/IPC: MOST-`nbt_knob`-Muster, `/fs/ram3/nbt-aa-native/input.fifo`, `700 ms` BackLong-Schwelle, `sensors.PDCStatus` (`1`/`2`), `/fs/ram3/nbt-aa-pdc`, `/fs/ram3/nbt-aa-gear` (`2`=Rückwärts), `/fs/ram3/nbt-aa-hidden` + POSIX-`clock_gettime(CLOCK_MONOTONIC)`.
 - **`include/alpina/replay.hpp`, `src/replay.cpp` & `src/main.cpp`:** CLI `alpina_carwith_nbt` (`--version`, `--replay <oem.json>`).
-- **`tests/parity_tests.cpp`:** 5 Parity-Tests inkl. Z-Order-Wechsel, `0xF3`-Audio-Gating und vollständigem 19-Ereignis-Replay gegen `packages/nbt_sim/examples/oem.json` (identisch mit Blood `nbt_sim`).
+- **`tests/parity_tests.cpp`:** 5 Parity-Tests inkl. Z-Order-Wechsel, Kamera-Stream-Interlock, `0xF3`-Audio-Gating und vollständigem 19-Ereignis-Replay gegen `packages/nbt_sim/examples/oem.json` (identisch mit Blood `nbt_sim`).
 - **`cmake/toolchain-qnx65-x86.cmake`:** Cross-Compile-Toolchain-Vorlage für ein legitim installiertes QNX-6.5-SDP (`QNX_HOST`, `QNX_TARGET`, `qcc -Vgcc_ntox86`).
 - **[`scripts/package_nbt_bundle.sh`](../../scripts/package_nbt_bundle.sh):** Erstellt das Deploy-Bundle mit deterministischer `SHA256SUMS`-Datei.
 

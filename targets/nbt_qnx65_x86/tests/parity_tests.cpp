@@ -197,11 +197,23 @@ void test_iccoa_wire_and_handover() {
     carwith::CarLifeInput click = carwith::map_key(hmi::Key::Select, carwith::InputMode::VirtualCursor, cursor);
     CHECK(carwith::encode_iccoa_input(click, has, encoded) == carwith::WireError::None && has);
 
-    // HU_NBT HAL stub invariants (valinet/nbt-aacp Z-order and 0xF3 audio gating).
+    // HU_NBT HAL stub invariants (valinet/nbt-aacp Z-order, camera-stream interlock, and 0xF3 audio gating).
     qnx_hal::QnxScreenDisplay disp;
+    core::VideoFrame vf{0, carwith::NBT_WIDTH, carwith::NBT_HEIGHT, {0x00, 0x00, 0x00, 0x01}};
     CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_BEHIND_POPUP);
     disp.select(core::Source::Projection);
     CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_PROJECTION);
+    CHECK(disp.can_show_projection());
+    disp.set_oem_video_active(true);
+    CHECK(!disp.can_show_projection());
+    CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_BEHIND_POPUP);
+    CHECK(disp.present(vf));
+    CHECK(disp.presented_frames() == 0); // Dropped while BMW camera video owns the screen.
+    disp.set_oem_video_active(false);
+    CHECK(disp.can_show_projection());
+    CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_PROJECTION);
+    CHECK(disp.present(vf));
+    CHECK(disp.presented_frames() == 1);
     disp.select(core::Source::Oem);
     CHECK(disp.z_order() == qnx_hal::NBT_ZORDER_BEHIND_POPUP);
 
