@@ -3,7 +3,7 @@
 namespace alpina {
 namespace core {
 
-const char* state_name(SessionState state) {
+const char* state_name(SessionState::Value state) {
     switch (state) {
         case SessionState::Idle: return "Idle";
         case SessionState::Discovering: return "Discovering";
@@ -15,7 +15,7 @@ const char* state_name(SessionState state) {
     return "Unknown";
 }
 
-Session::Session(ProtocolId protocol, TransportKind transport)
+Session::Session(ProtocolId::Value protocol, TransportKind::Value transport)
     : protocol_(protocol),
       transport_(transport),
       phase_(SessionState::Idle),
@@ -26,7 +26,7 @@ Session::Session(ProtocolId protocol, TransportKind transport)
       reverse_(false),
       warning_(false) {}
 
-void Session::finish(bool has_reason, ConnectionError reason) {
+void Session::finish(bool has_reason, ConnectionError::Value reason) {
     if (phase_ != SessionState::Idle && phase_ != SessionState::Disconnected) {
         phase_ = SessionState::Disconnected;
         has_failure_ = has_reason;
@@ -76,7 +76,6 @@ Session Session::next(const SessionEvent& event) const {
             out.finish(true, event.error);
             break;
         case SessionEventKind::Reset:
-            // A link reset cannot clear a physical sensor latch.
             if (phase_ == SessionState::Disconnected) {
                 out.phase_ = SessionState::Idle;
                 out.has_failure_ = false;
@@ -95,7 +94,6 @@ Session Session::next(const SessionEvent& event) const {
             break;
     }
 
-    // Safety takes precedence over every protocol and in-flight handshake.
     if (out.blocked() || event.kind == SessionEventKind::Menu) {
         out.requested_ = false;
         if (out.phase_ == SessionState::Streaming) {
@@ -106,22 +104,22 @@ Session Session::next(const SessionEvent& event) const {
 }
 
 void Session::dispatch(const SessionEvent& event, const Hal& hal) {
-    SessionState before = phase_;
+    SessionState::Value before = phase_;
     *this = next(event);
     if (before == phase_) {
         return;
     }
     if (before == SessionState::Streaming || phase_ == SessionState::Streaming) {
-        Source src = (phase_ == SessionState::Streaming) ? Source::Projection : Source::Oem;
-        if (hal.display != nullptr) {
+        Source::Value src = (phase_ == SessionState::Streaming) ? Source::Projection : Source::Oem;
+        if (hal.display != NULL) {
             hal.display->select(src);
         }
-        if (hal.audio != nullptr) {
+        if (hal.audio != NULL) {
             hal.audio->route(src);
         }
     }
-    if (hal.log != nullptr) {
-        uint64_t at_ms = (hal.clock != nullptr) ? hal.clock->monotonic_ms() : 0;
+    if (hal.log != NULL) {
+        uint64_t at_ms = (hal.clock != NULL) ? hal.clock->monotonic_ms() : 0;
         hal.log->transition(at_ms, before, phase_, event);
     }
 }
@@ -130,7 +128,7 @@ bool Session::present(const VideoFrame& frame, const Hal& hal) const {
     if (phase_ != SessionState::Streaming) {
         return true;
     }
-    if (hal.display == nullptr) {
+    if (hal.display == NULL) {
         return true;
     }
     return hal.display->present(frame);
@@ -140,7 +138,7 @@ bool Session::play(const AudioPcm& pcm, const Hal& hal) const {
     if (phase_ != SessionState::Streaming) {
         return true;
     }
-    if (hal.audio == nullptr) {
+    if (hal.audio == NULL) {
         return true;
     }
     return hal.audio->play(pcm);

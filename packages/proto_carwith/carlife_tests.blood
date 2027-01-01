@@ -133,8 +133,11 @@ test "carlife wire round-trips split and coalesced frames and rejects bad header
     bad_dec2.push(bad_type)?
     assert (try bad_dec2.next_frame()).err() == .Some(.InvalidHeader)
 
-    // Media frame round-trip and oversized length rejection.
+    // Media frame round-trip (exact >III order: len, timestamp_ms, msg_type) and oversized length rejection.
     let media_bytes = encode_media(.VideoData, 42, [0, 0, 0, 1, 0x67])?
+    assert transport.read_u32_be(media_bytes, 0)? == 5
+    assert transport.read_u32_be(media_bytes, 4)? == 42
+    assert transport.read_u32_be(media_bytes, 8)? == 0x00020001
     let mdec = ChannelDecoder.new(.Video)
     mdec.push(media_bytes[0..7])?
     assert mdec.next_frame()? == .None
@@ -144,7 +147,7 @@ test "carlife wire round-trips split and coalesced frames and rejects bad header
     assert mf.timestamp_ms == 42
     assert mf.payload == [0, 0, 0, 1, 0x67]
 
-    let huge_hdr: Vec<u8> = [0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0, 0, 0, 0]
+    let huge_hdr: Vec<u8> = [0x01, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0x00, 0x02, 0x00, 0x01]
     let mdec2 = ChannelDecoder.new(.Video)
     mdec2.push(huge_hdr)?
     assert (try mdec2.next_frame()).err() == .Some(.FrameTooLarge)
@@ -153,9 +156,13 @@ test "carlife wire round-trips split and coalesced frames and rejects bad header
 test "input mapper handles hard keys and clamps virtual cursor inside 1280x480" {
     let cursor = Cursor.new(40)
     assert map_key(.NextFocus, .HardKey, mut cursor) == .HardKey(KEY_FOCUS_NEXT)
+    assert KEY_FOCUS_NEXT == 6
     assert map_key(.PreviousFocus, .HardKey, mut cursor) == .HardKey(KEY_FOCUS_PREV)
+    assert KEY_FOCUS_PREV == 7
     assert map_key(.Select, .HardKey, mut cursor) == .HardKey(KEY_SELECT)
+    assert KEY_SELECT == 20
     assert map_key(.Back, .HardKey, mut cursor) == .HardKey(KEY_BACK)
+    assert KEY_BACK == 14
     assert map_key(.Media, .HardKey, mut cursor) == .HardKey(KEY_MEDIA)
     assert map_key(.Telephone, .HardKey, mut cursor) == .HardKey(KEY_TELEPHONE)
     assert map_key(.Navigation, .HardKey, mut cursor) == .HardKey(KEY_NAVIGATION)

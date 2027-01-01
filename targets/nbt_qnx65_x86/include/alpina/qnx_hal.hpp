@@ -1,7 +1,7 @@
 #ifndef ALPINA_QNX_HAL_HPP
 #define ALPINA_QNX_HAL_HPP
 
-#include <cstdint>
+#include <stdint.h>
 #include "alpina/core.hpp"
 
 namespace alpina {
@@ -33,12 +33,11 @@ extern const char* const NBT_PDC_SIGNAL_PATH;
 extern const char* const NBT_GEAR_SIGNAL_PATH;
 extern const char* const NBT_HIDDEN_SIGNAL_PATH;
 
-/// HU_NBT BMW/NVIDIA display adapter stub (`/lib/libnmsdk.so`, `/lib/libKD.so`, `/opt/sys/lib/libwal_nvidia.so`).
-/// Includes an OEM camera-stream interlock modeling `wal::WalListener` to avoid headunit resets on unsafe transitions.
+/// HU_NBT BMW/NVIDIA display adapter stub (`/lib/libnmsdk.so`, `/lib/libKD.so` `NvKdLaunch`, `/opt/sys/lib/libwal_nvidia.so`).
 class QnxScreenDisplay : public core::IDisplay {
 public:
     QnxScreenDisplay();
-    void select(core::Source source);
+    void select(core::Source::Value source);
     void set_oem_video_active(bool active);
     bool oem_video_active() const { return oem_video_active_; }
     bool can_show_projection() const {
@@ -46,14 +45,14 @@ public:
     }
     bool present(const core::VideoFrame& frame);
 
-    core::Source active_source() const { return active_source_; }
+    core::Source::Value active_source() const { return active_source_; }
     int32_t z_order() const { return z_order_; }
     uint64_t presented_frames() const { return presented_frames_; }
 
 private:
     void update_z_order();
 
-    core::Source active_source_;
+    core::Source::Value active_source_;
     bool oem_video_active_;
     int32_t z_order_;
     uint64_t presented_frames_;
@@ -65,14 +64,14 @@ public:
     QnxIoAudioOut();
     void set_online_ent_active(bool active);
     bool online_ent_active() const { return source_f3_active_; }
-    void route(core::Source source);
+    void route(core::Source::Value source);
     bool play(const core::AudioPcm& pcm);
 
-    core::Source active_source() const { return active_source_; }
+    core::Source::Value active_source() const { return active_source_; }
     uint64_t played_packets() const { return played_packets_; }
 
 private:
-    core::Source active_source_;
+    core::Source::Value active_source_;
     bool source_f3_active_;
     uint64_t played_packets_;
 };

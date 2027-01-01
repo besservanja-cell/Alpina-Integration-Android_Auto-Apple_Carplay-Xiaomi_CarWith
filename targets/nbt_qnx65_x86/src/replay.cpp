@@ -42,19 +42,19 @@ bool extract_json_bool(const std::string& line, const std::string& key, bool& ou
 class ReplayHal : public core::IDisplay, public core::IAudioOut, public core::IClock, public core::ILog {
 public:
     ReplayHal() : video_(core::Source::Oem), audio_(core::Source::Oem) {}
-    void select(core::Source source) { video_ = source; }
+    void select(core::Source::Value source) { video_ = source; }
     bool present(const core::VideoFrame&) { return true; }
-    void route(core::Source source) { audio_ = source; }
+    void route(core::Source::Value source) { audio_ = source; }
     bool play(const core::AudioPcm&) { return true; }
     uint64_t monotonic_ms() const { return 0; }
-    void transition(uint64_t, core::SessionState, core::SessionState, const core::SessionEvent&) {}
+    void transition(uint64_t, core::SessionState::Value, core::SessionState::Value, const core::SessionEvent&) {}
 
     bool video_active() const { return video_ == core::Source::Projection; }
     bool audio_active() const { return audio_ == core::Source::Projection; }
 
 private:
-    core::Source video_;
-    core::Source audio_;
+    core::Source::Value video_;
+    core::Source::Value audio_;
 };
 
 } // namespace
@@ -67,7 +67,7 @@ bool verify_oem_replay(const std::string& path, size_t& out_event_count, std::st
     }
 
     ReplayHal hal_impl;
-    core::Hal hal{&hal_impl, &hal_impl, &hal_impl, &hal_impl};
+    core::Hal hal(&hal_impl, &hal_impl, &hal_impl, &hal_impl);
     core::Session session(core::ProtocolId::XiaomiCarWith, core::TransportKind::Usb);
 
     out_event_count = 0;
@@ -98,7 +98,7 @@ bool verify_oem_replay(const std::string& path, size_t& out_event_count, std::st
             return false;
         }
 
-        hmi::Key key = hmi::Key::Select;
+        hmi::Key::Value key = hmi::Key::Select;
         if (ev_name == "BackLong") {
             hmi::handle(session, hal, core::InputEvent::simple(core::InputEventKind::BackLong), hmi::Navigation::Rotary, key);
         } else if (ev_name == "Found") {

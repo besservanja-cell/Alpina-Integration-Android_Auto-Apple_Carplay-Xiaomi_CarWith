@@ -34,7 +34,7 @@ uint16_t read_u16_le(const uint8_t* data, size_t at) {
                                  (static_cast<uint16_t>(data[at + 1]) << 8));
 }
 
-WireError append_bounded(std::vector<uint8_t>& buf, const uint8_t* data, size_t len, size_t max_bytes) {
+WireError::Value append_bounded(std::vector<uint8_t>& buf, const uint8_t* data, size_t len, size_t max_bytes) {
     if (len > max_bytes || buf.size() > max_bytes - len) {
         return WireError::FrameTooLarge;
     }
@@ -46,7 +46,7 @@ void drain_front(std::vector<uint8_t>& buf, size_t count) {
     buf.erase(buf.begin(), buf.begin() + static_cast<ptrdiff_t>(count));
 }
 
-uint32_t hard_key_code(hmi::Key key) {
+uint32_t hard_key_code(hmi::Key::Value key) {
     switch (key) {
         case hmi::Key::PreviousFocus: return KEY_FOCUS_PREV;
         case hmi::Key::NextFocus: return KEY_FOCUS_NEXT;
@@ -86,10 +86,8 @@ void Cursor::move_by(int32_t dx, int32_t dy) {
     y = static_cast<uint16_t>(ny);
 }
 
-CarLifeInput map_key(hmi::Key key, InputMode mode, Cursor& cursor) {
+CarLifeInput map_key(hmi::Key::Value key, InputMode::Value mode, Cursor& cursor) {
     CarLifeInput out;
-    out.key_code = 0;
-    out.point = TouchPoint{0, 0};
     if (mode == InputMode::HardKey) {
         out.kind = CarLifeInputKind::HardKey;
         out.key_code = hard_key_code(key);
@@ -101,27 +99,27 @@ CarLifeInput map_key(hmi::Key key, InputMode mode, Cursor& cursor) {
         case hmi::Key::Left:
             cursor.move_by(-s, 0);
             out.kind = CarLifeInputKind::CursorMoved;
-            out.point = TouchPoint{cursor.x, cursor.y};
+            out.point = TouchPoint(cursor.x, cursor.y);
             return out;
         case hmi::Key::NextFocus:
         case hmi::Key::Right:
             cursor.move_by(s, 0);
             out.kind = CarLifeInputKind::CursorMoved;
-            out.point = TouchPoint{cursor.x, cursor.y};
+            out.point = TouchPoint(cursor.x, cursor.y);
             return out;
         case hmi::Key::Up:
             cursor.move_by(0, -s);
             out.kind = CarLifeInputKind::CursorMoved;
-            out.point = TouchPoint{cursor.x, cursor.y};
+            out.point = TouchPoint(cursor.x, cursor.y);
             return out;
         case hmi::Key::Down:
             cursor.move_by(0, s);
             out.kind = CarLifeInputKind::CursorMoved;
-            out.point = TouchPoint{cursor.x, cursor.y};
+            out.point = TouchPoint(cursor.x, cursor.y);
             return out;
         case hmi::Key::Select:
             out.kind = CarLifeInputKind::TouchClick;
-            out.point = TouchPoint{cursor.x, cursor.y};
+            out.point = TouchPoint(cursor.x, cursor.y);
             return out;
         default:
             out.kind = CarLifeInputKind::HardKey;
@@ -130,7 +128,7 @@ CarLifeInput map_key(hmi::Key key, InputMode mode, Cursor& cursor) {
     }
 }
 
-WireError decode_pcm_i16(const uint8_t* data, size_t len, std::vector<int16_t>& out_samples) {
+WireError::Value decode_pcm_i16(const uint8_t* data, size_t len, std::vector<int16_t>& out_samples) {
     if ((len % 2) != 0) {
         return WireError::TruncatedFrame;
     }
@@ -144,40 +142,42 @@ WireError decode_pcm_i16(const uint8_t* data, size_t len, std::vector<int16_t>& 
     return WireError::None;
 }
 
-bool is_media_channel(CarLifeChannel ch) {
+bool is_media_channel(CarLifeChannel::Value ch) {
     return ch == CarLifeChannel::Video ||
            ch == CarLifeChannel::MediaAudio ||
            ch == CarLifeChannel::TtsAudio ||
            ch == CarLifeChannel::Mic;
 }
 
-bool carlife_msg_from_code(uint32_t code, CarLifeMsgType& out_type) {
+bool carlife_msg_from_code(uint32_t code, CarLifeMsgType::Value& out_type) {
     switch (code) {
-        case 0x00010001: out_type = CarLifeMsgType::ProtocolVersion; return true;
+        case 0x00018001: out_type = CarLifeMsgType::ProtocolVersion; return true;
         case 0x00010002: out_type = CarLifeMsgType::ProtocolVersionMatch; return true;
-        case 0x00010003: out_type = CarLifeMsgType::HuInfo; return true;
+        case 0x00018003: out_type = CarLifeMsgType::HuInfo; return true;
         case 0x00010004: out_type = CarLifeMsgType::MdInfo; return true;
-        case 0x00010005: out_type = CarLifeMsgType::FeatureConfigRequest; return true;
-        case 0x00010006: out_type = CarLifeMsgType::FeatureConfigResponse; return true;
-        case 0x00010007: out_type = CarLifeMsgType::VideoEncoderInit; return true;
+        case 0x00010051: out_type = CarLifeMsgType::FeatureConfigRequest; return true;
+        case 0x00018052: out_type = CarLifeMsgType::FeatureConfigResponse; return true;
+        case 0x00018007: out_type = CarLifeMsgType::VideoEncoderInit; return true;
         case 0x00010008: out_type = CarLifeMsgType::VideoEncoderInitDone; return true;
-        case 0x00010009: out_type = CarLifeMsgType::VideoEncoderStart; return true;
-        case 0x0001000A: out_type = CarLifeMsgType::VideoEncoderPause; return true;
-        case 0x00010010: out_type = CarLifeMsgType::GoToForeground; return true;
-        case 0x00010011: out_type = CarLifeMsgType::GoToBackground; return true;
+        case 0x00018009: out_type = CarLifeMsgType::VideoEncoderStart; return true;
+        case 0x0001800A: out_type = CarLifeMsgType::VideoEncoderPause; return true;
+        case 0x00018025: out_type = CarLifeMsgType::GoToForeground; return true;
+        case 0x00018026: out_type = CarLifeMsgType::GoToBackground; return true;
         case 0x00020001: out_type = CarLifeMsgType::VideoData; return true;
+        case 0x00020002: out_type = CarLifeMsgType::VideoHeartbeat; return true;
         case 0x00030001: out_type = CarLifeMsgType::MediaInit; return true;
-        case 0x00030002: out_type = CarLifeMsgType::MediaNormalData; return true;
+        case 0x00030006: out_type = CarLifeMsgType::MediaNormalData; return true;
         case 0x00040001: out_type = CarLifeMsgType::TtsInit; return true;
-        case 0x00040002: out_type = CarLifeMsgType::TtsNormalData; return true;
-        case 0x00050001: out_type = CarLifeMsgType::MicRecordData; return true;
-        case 0x00060001: out_type = CarLifeMsgType::TouchSingleClick; return true;
-        case 0x00060002: out_type = CarLifeMsgType::CarHardKey; return true;
+        case 0x00040003: out_type = CarLifeMsgType::TtsNormalData; return true;
+        case 0x00050003: out_type = CarLifeMsgType::MicRecordData; return true;
+        case 0x00068002: out_type = CarLifeMsgType::TouchSingleClick; return true;
+        case 0x00068003: out_type = CarLifeMsgType::TouchUp; return true;
+        case 0x00068008: out_type = CarLifeMsgType::CarHardKey; return true;
         default: return false;
     }
 }
 
-WireError encode_ctrl(CarLifeMsgType msg_type, const std::vector<uint8_t>& payload, std::vector<uint8_t>& out) {
+WireError::Value encode_ctrl(CarLifeMsgType::Value msg_type, const std::vector<uint8_t>& payload, std::vector<uint8_t>& out) {
     if (payload.size() > MAX_CTRL_PAYLOAD) {
         return WireError::FrameTooLarge;
     }
@@ -190,29 +190,29 @@ WireError encode_ctrl(CarLifeMsgType msg_type, const std::vector<uint8_t>& paylo
     return WireError::None;
 }
 
-WireError encode_media(CarLifeMsgType msg_type, uint32_t timestamp_ms, const std::vector<uint8_t>& payload, std::vector<uint8_t>& out) {
+WireError::Value encode_media(CarLifeMsgType::Value msg_type, uint32_t timestamp_ms, const std::vector<uint8_t>& payload, std::vector<uint8_t>& out) {
     if (payload.size() > MAX_MEDIA_PAYLOAD) {
         return WireError::FrameTooLarge;
     }
     out.clear();
     out.reserve(MEDIA_HEADER_LEN + payload.size());
     push_u32_be(out, static_cast<uint32_t>(payload.size()));
-    push_u32_be(out, static_cast<uint32_t>(msg_type));
     push_u32_be(out, timestamp_ms);
+    push_u32_be(out, static_cast<uint32_t>(msg_type));
     out.insert(out.end(), payload.begin(), payload.end());
     return WireError::None;
 }
 
-ChannelDecoder::ChannelDecoder(CarLifeChannel channel) : channel_(channel) {}
+ChannelDecoder::ChannelDecoder(CarLifeChannel::Value channel) : channel_(channel) {}
 
-WireError ChannelDecoder::push(const uint8_t* data, size_t len) {
+WireError::Value ChannelDecoder::push(const uint8_t* data, size_t len) {
     size_t limit = is_media_channel(channel_)
                        ? (MEDIA_HEADER_LEN + MAX_MEDIA_PAYLOAD)
                        : (CTRL_HEADER_LEN + MAX_CTRL_PAYLOAD);
     return append_bounded(buf_, data, len, limit);
 }
 
-WireError ChannelDecoder::next_frame(bool& has_frame, WireFrame& out_frame) {
+WireError::Value ChannelDecoder::next_frame(bool& has_frame, WireFrame& out_frame) {
     has_frame = false;
     if (is_media_channel(channel_)) {
         if (buf_.size() < MEDIA_HEADER_LEN) {
@@ -222,9 +222,9 @@ WireError ChannelDecoder::next_frame(bool& has_frame, WireFrame& out_frame) {
         if (payload_len > MAX_MEDIA_PAYLOAD) {
             return WireError::FrameTooLarge;
         }
-        uint32_t raw_type = read_u32_be(buf_, 4);
-        uint32_t ts_ms = read_u32_be(buf_, 8);
-        CarLifeMsgType msg_type = CarLifeMsgType::VideoData;
+        uint32_t ts_ms = read_u32_be(buf_, 4);
+        uint32_t raw_type = read_u32_be(buf_, 8);
+        CarLifeMsgType::Value msg_type = CarLifeMsgType::VideoData;
         if (!carlife_msg_from_code(raw_type, msg_type)) {
             return WireError::InvalidHeader;
         }
@@ -251,7 +251,7 @@ WireError ChannelDecoder::next_frame(bool& has_frame, WireFrame& out_frame) {
         return WireError::InvalidHeader;
     }
     uint32_t raw_type = read_u32_be(buf_, 4);
-    CarLifeMsgType msg_type = CarLifeMsgType::ProtocolVersion;
+    CarLifeMsgType::Value msg_type = CarLifeMsgType::ProtocolVersion;
     if (!carlife_msg_from_code(raw_type, msg_type)) {
         return WireError::InvalidHeader;
     }
@@ -273,7 +273,7 @@ bool Ipv4Addr::is_valid_unicast() const {
     return a != 0 && a < 224;
 }
 
-WireError WifiHandover::validate() const {
+WireError::Value WifiHandover::validate() const {
     if (session_id == 0) {
         return WireError::InvalidHandover;
     }
@@ -303,7 +303,7 @@ WireError WifiHandover::validate() const {
     return WireError::None;
 }
 
-bool iccoa_msg_from_code(uint16_t code, IccoaMsgType& out_type) {
+bool iccoa_msg_from_code(uint16_t code, IccoaMsgType::Value& out_type) {
     switch (code) {
         case 0x0001: out_type = IccoaMsgType::AuthHello; return true;
         case 0x0002: out_type = IccoaMsgType::AuthAck; return true;
@@ -324,13 +324,13 @@ bool iccoa_msg_from_code(uint16_t code, IccoaMsgType& out_type) {
     }
 }
 
-bool is_iccoa_media(IccoaMsgType type) {
+bool is_iccoa_media(IccoaMsgType::Value type) {
     return type == IccoaMsgType::VideoStream ||
            type == IccoaMsgType::MediaAudioStream ||
            type == IccoaMsgType::TtsAudioStream;
 }
 
-WireError encode_iccoa_frame(IccoaMsgType msg_type, uint8_t flags, const std::vector<uint8_t>& payload, std::vector<uint8_t>& out) {
+WireError::Value encode_iccoa_frame(IccoaMsgType::Value msg_type, uint8_t flags, const std::vector<uint8_t>& payload, std::vector<uint8_t>& out) {
     size_t limit = is_iccoa_media(msg_type) ? ICCOA_MAX_MEDIA_PAYLOAD : ICCOA_MAX_CTRL_PAYLOAD;
     if (payload.size() > limit) {
         return WireError::FrameTooLarge;
@@ -347,7 +347,7 @@ WireError encode_iccoa_frame(IccoaMsgType msg_type, uint8_t flags, const std::ve
     return WireError::None;
 }
 
-WireError encode_iccoa_input(const CarLifeInput& input, bool& has_frame, std::vector<uint8_t>& out) {
+WireError::Value encode_iccoa_input(const CarLifeInput& input, bool& has_frame, std::vector<uint8_t>& out) {
     has_frame = false;
     std::vector<uint8_t> payload;
     if (input.kind == CarLifeInputKind::TouchClick) {
@@ -364,11 +364,11 @@ WireError encode_iccoa_input(const CarLifeInput& input, bool& has_frame, std::ve
     return WireError::None;
 }
 
-WireError IccoaDecoder::push(const uint8_t* data, size_t len) {
+WireError::Value IccoaDecoder::push(const uint8_t* data, size_t len) {
     return append_bounded(buf_, data, len, ICCOA_HEADER_LEN + ICCOA_MAX_MEDIA_PAYLOAD);
 }
 
-WireError IccoaDecoder::next_frame(bool& has_frame, IccoaFrame& out_frame) {
+WireError::Value IccoaDecoder::next_frame(bool& has_frame, IccoaFrame& out_frame) {
     has_frame = false;
     if (buf_.size() < ICCOA_HEADER_LEN) {
         return WireError::None;
@@ -385,7 +385,7 @@ WireError IccoaDecoder::next_frame(bool& has_frame, IccoaFrame& out_frame) {
     if (reserved != 0) {
         return WireError::InvalidHeader;
     }
-    IccoaMsgType msg_type = IccoaMsgType::AuthHello;
+    IccoaMsgType::Value msg_type = IccoaMsgType::AuthHello;
     if (!iccoa_msg_from_code(raw_type, msg_type)) {
         return WireError::InvalidHeader;
     }

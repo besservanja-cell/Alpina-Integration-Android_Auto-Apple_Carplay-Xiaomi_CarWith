@@ -1,19 +1,19 @@
-# `targets/nbt_qnx65_x86` – Phase B Zielplattform (C++11)
+# `targets/nbt_qnx65_x86` – Phase B Zielplattform (C++98)
 
-Zielverzeichnis für die Portierung auf das reale **BMW NBT / iDrive 4 (QNX 6.5 auf 32-bit x86)** im Alpina B3 (2013) – Meilensteine **M7–M9** in [`docs/PLAN.md`](../../docs/PLAN.md).
+Zielverzeichnis für die Portierung auf das reale **BMW NBT / iDrive 4 (QNX SDP 6.5.0 auf 32-bit x86, GCC 4.4.2)** im Alpina B3 (2013) – Meilensteine **M7–M9** in [`docs/PLAN.md`](../../docs/PLAN.md).
 
-## Umgesetzt in M8 (portabler C++11-Kern & Parity-Suite)
-Strikter C++11-Standard (`-std=c++11 -Wall -Wextra -Werror -pedantic`), 32-bit-sicher, ohne externe Abhängigkeiten:
+## Umgesetzt in M8 (portabler C++98-Kern & Parity-Suite)
+Strikter **C++98-Standard** (`-std=c++98 -Wall -Wextra -Werror -pedantic`), 32-bit-sicher, ohne externe Abhängigkeiten – direkt passend für **QNX SDP 6.5.0 (`-V4.4.2,gcc_ntox86_cpp -lang-c++`)** laut `valinet/nbt-aacp`:
 - **`include/alpina/core.hpp` & `src/core.cpp`:** 1-zu-1-Portierung von `packages/core` (`SessionState`, `SessionEvent`, `InputEvent`, HAL-Interfaces `IDisplay`/`IAudioOut`/`IMicIn`/`IInputSource`/`IClock`/`ILog`, `Session::next`/`dispatch`/`present`/`play` mit sofortigem `PDC`/`Reverse`/`Warning`/`MENU`-Vorrang).
 - **`include/alpina/idrive_hmi.hpp` & `src/idrive_hmi.cpp`:** 1-zu-1-Portierung von `packages/idrive_hmi` (`Rotary`/`Dpad`, `translate`, `handle`, `poll`).
-- **`include/alpina/carwith.hpp` & `src/carwith.cpp`:** Gemeinsame iDrive-Pipeline (`InputMode`, auf `0..1279 × 0..479` geklemmter `Cursor`, `map_key`, `decode_pcm_i16`), Baidu-CarLife-Framing (`ChannelDecoder`) sowie ICCOA-CarLink-Wireless (`WifiHandover::validate`, `IccoaDecoder`, `encode_iccoa_input`).
+- **`include/alpina/carwith.hpp` & `src/carwith.cpp`:** Gemeinsame iDrive-Pipeline (`InputMode`, auf `0..1279 × 0..479` geklemmter `Cursor`, native CarLife-4.0-HardKey-Codes `6`/`7`/`14`/`15`/`16`/`20–24`/`31`/`33`, `decode_pcm_i16`), exaktes Baidu-CarLife-4.0-Framing (8-Byte `>HHI`, 12-Byte `>III` `len/ts/msg_type`, Hex-IDs `0x18001..0x68008`) sowie ICCOA-CarLink-Wireless (`WifiHandover::validate`, `IccoaDecoder`, `encode_iccoa_input`).
 - **`include/alpina/qnx_hal.hpp` & `src/qnx_hal_stub.cpp`:** QNX-6.5-HAL-Adapter-Stubs mit den belegten `HU_NBT`-Konstanten aus `valinet/nbt-aacp`:
-  - Video/Fenster: `/lib/libnmsdk.so`, `/lib/libKD.so`, `/opt/sys/lib/libwal_nvidia.so` (`CNvVideoBase`/`INvVideo`, `VideoDecode` Methode 6, `WalHmiInterface::setZOrder`, Fenster `1024=EARLYVIDEO` / `1052=VIDEO`, Stream `-28`, Z-Order `64`/`256`/`300`) inkl. **`wal::WalListener`-Kamera-Interlock** (`set_oem_video_active`) gegen beobachtete Headunit-Resets bei unsicheren Stream-Übergängen.
+  - Video/Fenster: `/lib/libnmsdk.so`, `/lib/libKD.so` (`NvKdLaunch`), `/opt/sys/lib/libwal_nvidia.so` (`CNvVideoBase`/`INvVideo`, `VideoDecode` Methode 6, `WalHmiInterface::setZOrder`, Fenster `1024=EARLYVIDEO` / `1052=VIDEO`, Stream `-28`, Z-Order `64`/`256`/`300`) inkl. **`wal::WalListener`-Kamera-Interlock** (`set_oem_video_active`) gegen beobachtete Headunit-Resets bei unsicheren Stream-Übergängen.
   - Audio: BMW Audiomanager / A2I `input_multich_0` (44,1 kHz, 16-bit, 8ch, gegated auf Quelle `0xF3` Online Entertainment; `input_stereo_1` `0xF6`, TTS-Interrupt `input_stereo_3` `0xB8`).
   - Input/IPC: MOST-`nbt_knob`-Muster, `/fs/ram3/nbt-aa-native/input.fifo`, `700 ms` BackLong-Schwelle, `sensors.PDCStatus` (`1`/`2`), `/fs/ram3/nbt-aa-pdc`, `/fs/ram3/nbt-aa-gear` (`2`=Rückwärts), `/fs/ram3/nbt-aa-hidden` + POSIX-`clock_gettime(CLOCK_MONOTONIC)`.
 - **`include/alpina/replay.hpp`, `src/replay.cpp` & `src/main.cpp`:** CLI `alpina_carwith_nbt` (`--version`, `--replay <oem.json>`).
-- **`tests/parity_tests.cpp`:** 5 Parity-Tests inkl. Z-Order-Wechsel, Kamera-Stream-Interlock, `0xF3`-Audio-Gating und vollständigem 19-Ereignis-Replay gegen `packages/nbt_sim/examples/oem.json` (identisch mit Blood `nbt_sim`).
-- **`cmake/toolchain-qnx65-x86.cmake`:** Cross-Compile-Toolchain-Vorlage für ein legitim installiertes QNX-6.5-SDP (`QNX_HOST`, `QNX_TARGET`, `qcc -Vgcc_ntox86`).
+- **`tests/parity_tests.cpp`:** 5 Parity-Tests inkl. CarLife-4.0-Media-Header-Byteprüfung (`>III`), nativer Rotary-Codes, Z-Order-Wechsel, Kamera-Stream-Interlock, `0xF3`-Audio-Gating und vollständigem 19-Ereignis-Replay gegen `packages/nbt_sim/examples/oem.json` (identisch mit Blood `nbt_sim`).
+- **`cmake/toolchain-qnx65-x86.cmake`:** Cross-Compile-Toolchain-Vorlage für ein legitim installiertes QNX-6.5.0-SDP (`QNX_HOST`, `QNX_TARGET`, `-V4.4.2,gcc_ntox86_cpp -lang-c++`; Laufzeitlibs `-lsocket -lm -lusbdi`; optionale lokale HMI-Libs `/opt/hmi/lib/libAppFramework.A.so` & `libCoreFramework.A.so`, niemals committen).
 - **[`scripts/package_nbt_bundle.sh`](../../scripts/package_nbt_bundle.sh):** Erstellt das Deploy-Bundle mit deterministischer `SHA256SUMS`-Datei.
 
 ## Bauen & Prüfen (Linux-Host)

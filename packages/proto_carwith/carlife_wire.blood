@@ -1,18 +1,18 @@
 namespace proto_carwith
 
-/// Baidu CarLife control/touch framing (8-byte BE header):
-///   [0..2] u16 payload_len (max 64 KiB)
+/// Baidu CarLife 4.0 control/touch framing (8-byte BE header, `>HHI`):
+///   [0..2] u16 payload_len (max 65535)
 ///   [2..4] u16 reserved (must be 0)
 ///   [4..8] u32 msg_type
 pub const CTRL_HEADER_LEN: u64 = 8
-pub const MAX_CTRL_PAYLOAD: u64 = 65536
+pub const MAX_CTRL_PAYLOAD: u64 = 65535
 
-/// Baidu CarLife media framing (12-byte BE header):
-///   [0..4]  u32 payload_len (max 2 MiB)
-///   [4..8]  u32 msg_type
-///   [8..12] u32 timestamp_ms
+/// Baidu CarLife 4.0 media framing (12-byte BE header, `>III`):
+///   [0..4]  u32 payload_len (max 2,000,000)
+///   [4..8]  u32 timestamp_ms
+///   [8..12] u32 msg_type
 pub const MEDIA_HEADER_LEN: u64 = 12
-pub const MAX_MEDIA_PAYLOAD: u64 = 2097152
+pub const MAX_MEDIA_PAYLOAD: u64 = 2000000
 
 pub const NBT_WIDTH: u16 = 1280
 pub const NBT_HEIGHT: u16 = 480
@@ -67,7 +67,7 @@ pub fn default_ports() -> Vec<u16> {
     [7240, 8240, 9240, 9241, 9242, 9340]
 }
 
-/// Wire message type identifiers covering CarLife control, media, and input.
+/// Source-verified Baidu CarLife 4.0 message IDs from `wangxso/mcarplay` (`CarLifeProtocol.kt`).
 @derive(Copy, Eq, Hash, Show)
 pub enum CarLifeMsgType {
     ProtocolVersion,
@@ -83,62 +83,68 @@ pub enum CarLifeMsgType {
     GoToForeground,
     GoToBackground,
     VideoData,
+    VideoHeartbeat,
     MediaInit,
     MediaNormalData,
     TtsInit,
     TtsNormalData,
     MicRecordData,
     TouchSingleClick,
+    TouchUp,
     CarHardKey,
 }
 
 pub fn CarLifeMsgType.code(t: CarLifeMsgType) -> u32 {
     match t {
-        .ProtocolVersion => 0x00010001,
+        .ProtocolVersion => 0x00018001,
         .ProtocolVersionMatch => 0x00010002,
-        .HuInfo => 0x00010003,
+        .HuInfo => 0x00018003,
         .MdInfo => 0x00010004,
-        .FeatureConfigRequest => 0x00010005,
-        .FeatureConfigResponse => 0x00010006,
-        .VideoEncoderInit => 0x00010007,
+        .FeatureConfigRequest => 0x00010051,
+        .FeatureConfigResponse => 0x00018052,
+        .VideoEncoderInit => 0x00018007,
         .VideoEncoderInitDone => 0x00010008,
-        .VideoEncoderStart => 0x00010009,
-        .VideoEncoderPause => 0x0001000A,
-        .GoToForeground => 0x00010010,
-        .GoToBackground => 0x00010011,
+        .VideoEncoderStart => 0x00018009,
+        .VideoEncoderPause => 0x0001800A,
+        .GoToForeground => 0x00018025,
+        .GoToBackground => 0x00018026,
         .VideoData => 0x00020001,
+        .VideoHeartbeat => 0x00020002,
         .MediaInit => 0x00030001,
-        .MediaNormalData => 0x00030002,
+        .MediaNormalData => 0x00030006,
         .TtsInit => 0x00040001,
-        .TtsNormalData => 0x00040002,
-        .MicRecordData => 0x00050001,
-        .TouchSingleClick => 0x00060001,
-        .CarHardKey => 0x00060002,
+        .TtsNormalData => 0x00040003,
+        .MicRecordData => 0x00050003,
+        .TouchSingleClick => 0x00068002,
+        .TouchUp => 0x00068003,
+        .CarHardKey => 0x00068008,
     }
 }
 
 pub fn CarLifeMsgType.from_code(code: u32) -> Option<CarLifeMsgType> {
     match code {
-        0x00010001 => .Some(.ProtocolVersion),
+        0x00018001 => .Some(.ProtocolVersion),
         0x00010002 => .Some(.ProtocolVersionMatch),
-        0x00010003 => .Some(.HuInfo),
+        0x00018003 => .Some(.HuInfo),
         0x00010004 => .Some(.MdInfo),
-        0x00010005 => .Some(.FeatureConfigRequest),
-        0x00010006 => .Some(.FeatureConfigResponse),
-        0x00010007 => .Some(.VideoEncoderInit),
+        0x00010051 => .Some(.FeatureConfigRequest),
+        0x00018052 => .Some(.FeatureConfigResponse),
+        0x00018007 => .Some(.VideoEncoderInit),
         0x00010008 => .Some(.VideoEncoderInitDone),
-        0x00010009 => .Some(.VideoEncoderStart),
-        0x0001000A => .Some(.VideoEncoderPause),
-        0x00010010 => .Some(.GoToForeground),
-        0x00010011 => .Some(.GoToBackground),
+        0x00018009 => .Some(.VideoEncoderStart),
+        0x0001800A => .Some(.VideoEncoderPause),
+        0x00018025 => .Some(.GoToForeground),
+        0x00018026 => .Some(.GoToBackground),
         0x00020001 => .Some(.VideoData),
+        0x00020002 => .Some(.VideoHeartbeat),
         0x00030001 => .Some(.MediaInit),
-        0x00030002 => .Some(.MediaNormalData),
+        0x00030006 => .Some(.MediaNormalData),
         0x00040001 => .Some(.TtsInit),
-        0x00040002 => .Some(.TtsNormalData),
-        0x00050001 => .Some(.MicRecordData),
-        0x00060001 => .Some(.TouchSingleClick),
-        0x00060002 => .Some(.CarHardKey),
+        0x00040003 => .Some(.TtsNormalData),
+        0x00050003 => .Some(.MicRecordData),
+        0x00068002 => .Some(.TouchSingleClick),
+        0x00068003 => .Some(.TouchUp),
+        0x00068008 => .Some(.CarHardKey),
         _ => .None,
     }
 }
@@ -165,8 +171,8 @@ pub fn encode_media(msg_type: CarLifeMsgType, timestamp_ms: u32, payload: [u8]) 
     if payload.len() > MAX_MEDIA_PAYLOAD { fail .FrameTooLarge }
     let out: Vec<u8> = Vec.with_capacity<u8>(MEDIA_HEADER_LEN + payload.len())
     out.push_u32_be(payload.len().to_u32())
-    out.push_u32_be(msg_type.code())
     out.push_u32_be(timestamp_ms)
+    out.push_u32_be(msg_type.code())
     out.push_bytes(payload)
     out
 }
@@ -197,8 +203,8 @@ pub fn ChannelDecoder.next_frame(mut d: ChannelDecoder) -> Option<WireFrame> fai
         if d.buf.len() < MEDIA_HEADER_LEN { return .None }
         let payload_len = transport.read_u32_be(d.buf, 0)?.to_u64()
         if payload_len > MAX_MEDIA_PAYLOAD { fail .FrameTooLarge }
-        let raw_type = transport.read_u32_be(d.buf, 4)?
-        let ts_ms = transport.read_u32_be(d.buf, 8)?
+        let ts_ms = transport.read_u32_be(d.buf, 4)?
+        let raw_type = transport.read_u32_be(d.buf, 8)?
         let msg_type = match CarLifeMsgType.from_code(raw_type) {
             .Some(t) => t,
             .None => fail .InvalidHeader,

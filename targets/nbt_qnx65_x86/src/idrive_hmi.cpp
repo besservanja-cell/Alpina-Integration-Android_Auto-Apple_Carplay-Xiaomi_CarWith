@@ -13,7 +13,7 @@ Action make_session_action(const core::SessionEvent& ev) {
     return a;
 }
 
-Action make_key_action(Key k) {
+Action make_key_action(Key::Value k) {
     Action a;
     a.kind = ActionKind::Key;
     a.session_event = core::SessionEvent::menu();
@@ -23,7 +23,7 @@ Action make_key_action(Key k) {
 
 } // namespace
 
-Action translate(const core::InputEvent& input, Navigation mode) {
+Action translate(const core::InputEvent& input, Navigation::Value mode) {
     switch (input.kind) {
         case core::InputEventKind::Pdc:
             return make_session_action(core::SessionEvent::pdc(input.active));
@@ -70,8 +70,8 @@ Action translate(const core::InputEvent& input, Navigation mode) {
 bool handle(core::Session& session,
             const core::Hal& hal,
             const core::InputEvent& input,
-            Navigation mode,
-            Key& out_key) {
+            Navigation::Value mode,
+            Key::Value& out_key) {
     Action action = translate(input, mode);
     if (action.kind == ActionKind::Session) {
         session.dispatch(action.session_event, hal);
@@ -87,8 +87,8 @@ bool handle(core::Session& session,
 bool poll(core::Session& session,
           const core::Hal& hal,
           core::IInputSource& source,
-          Navigation mode,
-          Key& out_key) {
+          Navigation::Value mode,
+          Key::Value& out_key) {
     core::InputEvent ev;
     if (!source.poll(ev)) {
         return false;

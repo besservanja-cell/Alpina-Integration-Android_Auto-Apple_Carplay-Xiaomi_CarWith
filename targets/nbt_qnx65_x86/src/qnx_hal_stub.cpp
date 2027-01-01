@@ -20,7 +20,7 @@ void QnxScreenDisplay::update_z_order() {
     z_order_ = can_show_projection() ? NBT_ZORDER_PROJECTION : NBT_ZORDER_BEHIND_POPUP;
 }
 
-void QnxScreenDisplay::select(core::Source source) {
+void QnxScreenDisplay::select(core::Source::Value source) {
     active_source_ = source;
     update_z_order();
 #ifdef __QNXNTO__
@@ -36,9 +36,6 @@ void QnxScreenDisplay::select(core::Source source) {
 void QnxScreenDisplay::set_oem_video_active(bool active) {
     oem_video_active_ = active;
     update_z_order();
-#ifdef __QNXNTO__
-    // Triggered by wal::WalListener observing BMW camera / EARLYVIDEO stream lifecycle.
-#endif
 }
 
 bool QnxScreenDisplay::present(const core::VideoFrame& frame) {
@@ -48,7 +45,7 @@ bool QnxScreenDisplay::present(const core::VideoFrame& frame) {
     }
     ++presented_frames_;
 #ifdef __QNXNTO__
-    // Bind HU_NBT video interface via /lib/libnmsdk.so and /lib/libKD.so:
+    // Bind HU_NBT video interface via /lib/libnmsdk.so and /lib/libKD.so (main thread inside NvKdLaunch):
     //   CNvVideoBase / INvVideo: VideoOpen -> VideoConfigure -> VideoDecode (method 6, H.264) / VideoFrame -> VideoRenderFrame
 #endif
     return true;
@@ -63,7 +60,7 @@ void QnxIoAudioOut::set_online_ent_active(bool active) {
     source_f3_active_ = active;
 }
 
-void QnxIoAudioOut::route(core::Source source) {
+void QnxIoAudioOut::route(core::Source::Value source) {
     active_source_ = source;
 #ifdef __QNXNTO__
     // Bind BMW Audiomanager / A2I client (MOST ConnectionMaster 0x100E, FBlock 0x03).
@@ -93,7 +90,6 @@ bool QnxIdriveInput::poll(core::InputEvent& out_event) {
     //   - BackLong:    NBT_BACK_LONG_THRESHOLD_MS (700 ms)
     //   - PDC/Gear:    sensors.PDCStatus (1=on, 2=off), NBT_PDC_SIGNAL_PATH, NBT_GEAR_SIGNAL_PATH (2=reverse)
     //   - Visibility:  NBT_HIDDEN_SIGNAL_PATH
-    // MENU hides projection and returns to iDrive (re-sending MENU after leaving TerminalUI if needed).
 #endif
     return false;
 }
@@ -103,8 +99,8 @@ uint64_t QnxMonotonicClock::monotonic_ms() const {
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
         return 0;
     }
-    return static_cast<uint64_t>(ts.tv_sec) * 1000ULL +
-           static_cast<uint64_t>(ts.tv_nsec) / 1000000ULL;
+    return static_cast<uint64_t>(ts.tv_sec) * static_cast<uint64_t>(1000) +
+           static_cast<uint64_t>(ts.tv_nsec) / static_cast<uint64_t>(1000000);
 }
 
 } // namespace qnx_hal

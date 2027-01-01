@@ -7,21 +7,21 @@ pub enum InputMode {
     VirtualCursor,
 }
 
-/// CarLife hard-key codes used in `CarHardKey` control messages.
-pub const KEY_FOCUS_PREV: u32 = 0x01
-pub const KEY_FOCUS_NEXT: u32 = 0x02
-pub const KEY_SELECT: u32 = 0x03
-pub const KEY_LEFT: u32 = 0x04
-pub const KEY_RIGHT: u32 = 0x05
-pub const KEY_UP: u32 = 0x06
-pub const KEY_DOWN: u32 = 0x07
-pub const KEY_BACK: u32 = 0x08
-pub const KEY_MEDIA: u32 = 0x09
-pub const KEY_TELEPHONE: u32 = 0x0A
-pub const KEY_NAVIGATION: u32 = 0x0B
-pub const KEY_PREV_TRACK: u32 = 0x0C
-pub const KEY_NEXT_TRACK: u32 = 0x0D
-pub const KEY_VOICE: u32 = 0x0E
+/// Native CarLife 4.0 hard-key codes from `wangxso/mcarplay` (`CarLifeProtocol.kt`).
+pub const KEY_FOCUS_NEXT: u32 = 6      // HARD_KEY_KNOB_CLOCKWISE
+pub const KEY_FOCUS_PREV: u32 = 7      // HARD_KEY_KNOB_COUNTERCLOCKWISE
+pub const KEY_BACK: u32 = 14           // HARD_KEY_BACK
+pub const KEY_PREV_TRACK: u32 = 15     // HARD_KEY_SEEK_SUB
+pub const KEY_NEXT_TRACK: u32 = 16     // HARD_KEY_SEEK_ADD
+pub const KEY_SELECT: u32 = 20         // HARD_KEY_SELECTOR_OK
+pub const KEY_LEFT: u32 = 21           // HARD_KEY_SELECTOR_LEFT
+pub const KEY_RIGHT: u32 = 22          // HARD_KEY_SELECTOR_RIGHT
+pub const KEY_UP: u32 = 23             // HARD_KEY_SELECTOR_UP
+pub const KEY_DOWN: u32 = 24           // HARD_KEY_SELECTOR_DOWN
+pub const KEY_MEDIA: u32 = 31          // HARD_KEY_MEDIA_START
+pub const KEY_VOICE: u32 = 33          // HARD_KEY_VR_START
+pub const KEY_TELEPHONE: u32 = 34      // Extended / unverified placeholder
+pub const KEY_NAVIGATION: u32 = 35     // Extended / unverified placeholder
 
 /// Virtual touch cursor clamped strictly inside `0..1280 x 0..480`.
 @derive(Copy, Eq, Show)

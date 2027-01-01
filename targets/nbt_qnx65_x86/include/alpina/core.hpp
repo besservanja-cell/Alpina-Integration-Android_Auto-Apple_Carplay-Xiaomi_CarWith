@@ -1,52 +1,66 @@
 #ifndef ALPINA_CORE_HPP
 #define ALPINA_CORE_HPP
 
-#include <cstdint>
+#include <stdint.h>
+#include <stddef.h>
 #include <vector>
 
 namespace alpina {
 namespace core {
 
-enum class ProtocolId : uint8_t {
-    XiaomiCarWith = 0,
-    AndroidAuto = 1,
-    AppleCarPlay = 2
+struct ProtocolId {
+    enum Value {
+        XiaomiCarWith = 0,
+        AndroidAuto = 1,
+        AppleCarPlay = 2
+    };
 };
 
-enum class TransportKind : uint8_t {
-    Usb = 0,
-    BluetoothWifi = 1
+struct TransportKind {
+    enum Value {
+        Usb = 0,
+        BluetoothWifi = 1
+    };
 };
 
-enum class ConnectionError : uint8_t {
-    Timeout = 0,
-    LinkLost = 1,
-    HandshakeRejected = 2,
-    InvalidFrame = 3,
-    DeviceFault = 4
+struct ConnectionError {
+    enum Value {
+        Timeout = 0,
+        LinkLost = 1,
+        HandshakeRejected = 2,
+        InvalidFrame = 3,
+        DeviceFault = 4
+    };
 };
 
-enum class Source : uint8_t {
-    Oem = 0,
-    Projection = 1
+struct Source {
+    enum Value {
+        Oem = 0,
+        Projection = 1
+    };
 };
 
-enum class SessionState : uint8_t {
-    Idle = 0,
-    Discovering = 1,
-    Handshaking = 2,
-    Streaming = 3,
-    Backgrounded = 4,
-    Disconnected = 5
+struct SessionState {
+    enum Value {
+        Idle = 0,
+        Discovering = 1,
+        Handshaking = 2,
+        Streaming = 3,
+        Backgrounded = 4,
+        Disconnected = 5
+    };
 };
 
-const char* state_name(SessionState state);
+const char* state_name(SessionState::Value state);
 
 struct VideoFrame {
     uint64_t timestamp_us;
     uint16_t width;
     uint16_t height;
     std::vector<uint8_t> data;
+
+    VideoFrame() : timestamp_us(0), width(0), height(0) {}
+    VideoFrame(uint64_t ts, uint16_t w, uint16_t h) : timestamp_us(ts), width(w), height(h) {}
 };
 
 struct AudioPcm {
@@ -54,81 +68,97 @@ struct AudioPcm {
     uint32_t sample_rate_hz;
     uint8_t channels;
     std::vector<int16_t> samples;
+
+    AudioPcm() : timestamp_us(0), sample_rate_hz(0), channels(0) {}
+    AudioPcm(uint64_t ts, uint32_t rate, uint8_t ch)
+        : timestamp_us(ts), sample_rate_hz(rate), channels(ch) {}
 };
 
-enum class SessionEventKind : uint8_t {
-    Project = 0,
-    Discovered = 1,
-    HandshakeComplete = 2,
-    Disconnect = 3,
-    Failed = 4,
-    Reset = 5,
-    Menu = 6,
-    Pdc = 7,
-    Reverse = 8,
-    Warning = 9
+struct SessionEventKind {
+    enum Value {
+        Project = 0,
+        Discovered = 1,
+        HandshakeComplete = 2,
+        Disconnect = 3,
+        Failed = 4,
+        Reset = 5,
+        Menu = 6,
+        Pdc = 7,
+        Reverse = 8,
+        Warning = 9
+    };
 };
 
 struct SessionEvent {
-    SessionEventKind kind;
+    SessionEventKind::Value kind;
     bool active;
-    ConnectionError error;
+    ConnectionError::Value error;
 
-    static SessionEvent project() { return SessionEvent{SessionEventKind::Project, false, ConnectionError::Timeout}; }
-    static SessionEvent discovered() { return SessionEvent{SessionEventKind::Discovered, false, ConnectionError::Timeout}; }
-    static SessionEvent handshake_complete() { return SessionEvent{SessionEventKind::HandshakeComplete, false, ConnectionError::Timeout}; }
-    static SessionEvent disconnect() { return SessionEvent{SessionEventKind::Disconnect, false, ConnectionError::Timeout}; }
-    static SessionEvent failed(ConnectionError err) { return SessionEvent{SessionEventKind::Failed, false, err}; }
-    static SessionEvent reset() { return SessionEvent{SessionEventKind::Reset, false, ConnectionError::Timeout}; }
-    static SessionEvent menu() { return SessionEvent{SessionEventKind::Menu, false, ConnectionError::Timeout}; }
-    static SessionEvent pdc(bool on) { return SessionEvent{SessionEventKind::Pdc, on, ConnectionError::Timeout}; }
-    static SessionEvent reverse(bool on) { return SessionEvent{SessionEventKind::Reverse, on, ConnectionError::Timeout}; }
-    static SessionEvent warning(bool on) { return SessionEvent{SessionEventKind::Warning, on, ConnectionError::Timeout}; }
+    SessionEvent()
+        : kind(SessionEventKind::Menu), active(false), error(ConnectionError::Timeout) {}
+    SessionEvent(SessionEventKind::Value k, bool act, ConnectionError::Value err)
+        : kind(k), active(act), error(err) {}
+
+    static SessionEvent project() { return SessionEvent(SessionEventKind::Project, false, ConnectionError::Timeout); }
+    static SessionEvent discovered() { return SessionEvent(SessionEventKind::Discovered, false, ConnectionError::Timeout); }
+    static SessionEvent handshake_complete() { return SessionEvent(SessionEventKind::HandshakeComplete, false, ConnectionError::Timeout); }
+    static SessionEvent disconnect() { return SessionEvent(SessionEventKind::Disconnect, false, ConnectionError::Timeout); }
+    static SessionEvent failed(ConnectionError::Value err) { return SessionEvent(SessionEventKind::Failed, false, err); }
+    static SessionEvent reset() { return SessionEvent(SessionEventKind::Reset, false, ConnectionError::Timeout); }
+    static SessionEvent menu() { return SessionEvent(SessionEventKind::Menu, false, ConnectionError::Timeout); }
+    static SessionEvent pdc(bool on) { return SessionEvent(SessionEventKind::Pdc, on, ConnectionError::Timeout); }
+    static SessionEvent reverse(bool on) { return SessionEvent(SessionEventKind::Reverse, on, ConnectionError::Timeout); }
+    static SessionEvent warning(bool on) { return SessionEvent(SessionEventKind::Warning, on, ConnectionError::Timeout); }
 };
 
-enum class InputEventKind : uint8_t {
-    TurnLeft = 0,
-    TurnRight = 1,
-    Press = 2,
-    TiltLeft = 3,
-    TiltRight = 4,
-    TiltUp = 5,
-    TiltDown = 6,
-    BackShort = 7,
-    BackLong = 8,
-    Menu = 9,
-    Media = 10,
-    Tel = 11,
-    Nav = 12,
-    WheelPrevious = 13,
-    WheelNext = 14,
-    WheelVoice = 15,
-    Pdc = 16,
-    Reverse = 17,
-    Warning = 18
+struct InputEventKind {
+    enum Value {
+        TurnLeft = 0,
+        TurnRight = 1,
+        Press = 2,
+        TiltLeft = 3,
+        TiltRight = 4,
+        TiltUp = 5,
+        TiltDown = 6,
+        BackShort = 7,
+        BackLong = 8,
+        Menu = 9,
+        Media = 10,
+        Tel = 11,
+        Nav = 12,
+        WheelPrevious = 13,
+        WheelNext = 14,
+        WheelVoice = 15,
+        Pdc = 16,
+        Reverse = 17,
+        Warning = 18
+    };
 };
 
 struct InputEvent {
-    InputEventKind kind;
+    InputEventKind::Value kind;
     bool active;
 
-    static InputEvent simple(InputEventKind k) { return InputEvent{k, false}; }
-    static InputEvent pdc(bool on) { return InputEvent{InputEventKind::Pdc, on}; }
-    static InputEvent reverse(bool on) { return InputEvent{InputEventKind::Reverse, on}; }
-    static InputEvent warning(bool on) { return InputEvent{InputEventKind::Warning, on}; }
+    InputEvent() : kind(InputEventKind::Menu), active(false) {}
+    InputEvent(InputEventKind::Value k, bool act) : kind(k), active(act) {}
+
+    static InputEvent simple(InputEventKind::Value k) { return InputEvent(k, false); }
+    static InputEvent pdc(bool on) { return InputEvent(InputEventKind::Pdc, on); }
+    static InputEvent reverse(bool on) { return InputEvent(InputEventKind::Reverse, on); }
+    static InputEvent warning(bool on) { return InputEvent(InputEventKind::Warning, on); }
 };
 
 class IDisplay {
 public:
     virtual ~IDisplay() {}
-    virtual void select(Source source) = 0;
+    virtual void select(Source::Value source) = 0;
     virtual bool present(const VideoFrame& frame) = 0;
 };
 
 class IAudioOut {
 public:
     virtual ~IAudioOut() {}
-    virtual void route(Source source) = 0;
+    virtual void route(Source::Value source) = 0;
     virtual bool play(const AudioPcm& pcm) = 0;
 };
 
@@ -154,8 +184,8 @@ class ILog {
 public:
     virtual ~ILog() {}
     virtual void transition(uint64_t at_ms,
-                            SessionState before,
-                            SessionState after,
+                            SessionState::Value before,
+                            SessionState::Value after,
                             const SessionEvent& event) = 0;
 };
 
@@ -164,41 +194,39 @@ struct Hal {
     IAudioOut* audio;
     IClock* clock;
     ILog* log;
+
+    Hal(IDisplay* d, IAudioOut* a, IClock* c, ILog* l)
+        : display(d), audio(a), clock(c), log(l) {}
 };
 
-/// 1-to-1 C++11 port of `packages/core/session.blood` and `hal.blood`.
+/// 1-to-1 C++98 port of `packages/core/session.blood` and `hal.blood` (QNX 6.5 GCC 4.4.2 safe).
 class Session {
 public:
-    Session(ProtocolId protocol, TransportKind transport);
+    Session(ProtocolId::Value protocol, TransportKind::Value transport);
 
-    ProtocolId protocol() const { return protocol_; }
-    TransportKind transport() const { return transport_; }
-    SessionState state() const { return phase_; }
+    ProtocolId::Value protocol() const { return protocol_; }
+    TransportKind::Value transport() const { return transport_; }
+    SessionState::Value state() const { return phase_; }
     bool has_error() const { return has_failure_; }
-    ConnectionError error() const { return failure_; }
+    ConnectionError::Value error() const { return failure_; }
     bool pdc_active() const { return pdc_; }
     bool reverse_active() const { return reverse_; }
     bool warning_active() const { return warning_; }
     bool blocked() const { return pdc_ || reverse_ || warning_; }
 
-    /// Pure transition matching Blood `Session.next`.
     Session next(const SessionEvent& event) const;
-
-    /// Apply one event synchronously; returns screen to OEM before audio or logging.
     void dispatch(const SessionEvent& event, const Hal& hal);
-
-    /// Drop late media while OEM owns the screen.
     bool present(const VideoFrame& frame, const Hal& hal) const;
     bool play(const AudioPcm& pcm, const Hal& hal) const;
 
 private:
-    void finish(bool has_reason, ConnectionError reason);
+    void finish(bool has_reason, ConnectionError::Value reason);
 
-    ProtocolId protocol_;
-    TransportKind transport_;
-    SessionState phase_;
+    ProtocolId::Value protocol_;
+    TransportKind::Value transport_;
+    SessionState::Value phase_;
     bool has_failure_;
-    ConnectionError failure_;
+    ConnectionError::Value failure_;
     bool requested_;
     bool pdc_;
     bool reverse_;

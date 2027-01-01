@@ -199,3 +199,16 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
   - Klarstellung zu `HU_NBT`-WLAN-Parametern vs. `HU_NBT2`/Evo, Marvell `SD8688-B1` / `uap0` / `uaputl`-Abfragen sowie Antennengrenzen (`valinet`).
   - Fazit: **Kein vorschneller ENET-/Hardwarekauf nötig** (ENET allein öffnet keinen gesperrten SSH-Dienst).
 - `targets/nbt_qnx65_x86/README.md` aktualisiert. `docs/research/` blieb unverändert.
+
+## 2027-01-01 – Antigravity (Echtes CarLife-4.0-Wire-Format, ICCOA-WFD-Notizen & QNX-6.5-C++98)
+
+**Was wurde aus den per `gh api` direkt gelesenen Primärdateien übernommen (`wangxso/mcarplay`, `113324561/iccoa-carplay-sink`, `valinet/nbt-aacp`):**
+- **Blood (`packages/proto_carwith`) & C++ (`targets/nbt_qnx65_x86`):**
+  - **12-Byte-Media-Header korrigiert** (`>III`: `[0..4]=len`, `[4..8]=timestamp_ms`, `[8..12]=msg_type`; vorher waren `ts` und `msg_type` vertauscht!).
+  - Limits korrigiert: `MAX_CTRL_PAYLOAD = 65535`, `MAX_MEDIA_PAYLOAD = 2000000`.
+  - **Exakte CarLife-4.0-Hex-IDs** (`0x18001`..`0x68008`, `MediaNormalData = 0x30006`, `TtsNormalData = 0x40003`, `MicRecordData = 0x50003`, `VideoHeartbeat = 0x20002`, `TouchUp = 0x68003`).
+  - **Native CarLife-4.0-HardKey-Codes:** `6` (Knob CW), `7` (Knob CCW), `14` (Back), `15/16` (Seek), `20` (OK), `21–24` (D-Pad), `31` (Media), `33` (Voice).
+  - `DISABLE_RESOLUTION_OPTION=1` in `CarLifeReceiver.start()` (`CarWithVideoNegotiation.kt`) ergänzt.
+- **QNX SDP 6.5.0 Kompatibilität:** `targets/nbt_qnx65_x86/` komplett auf striktes **C++98** (`-std=c++98 -Wall -Wextra -Werror -pedantic`, ohne `nullptr`/`enum class`/`<cstdint>`) umgestellt, passend für **GCC 4.4.2 (`-V4.4.2,gcc_ntox86_cpp -lang-c++`)**. Toolchain-Datei entsprechend angepasst.
+- **ICCOA CarLink:** Erkenntnis aus `113324561/iccoa-carplay-sink/docs/iccoa-protocol-notes.md` in `docs/protocols/XIAOMI_CARWITH.md` festgehalten (basiert auf **Miracast / Wi-Fi Display P2P** + RTSP M1–M7 + RTP/AVP + UIBC).
+- Keine weiteren Perplexity-Recherchen nötig, bis die echten Auto-/Laptop-Tests vorliegen. `docs/research/` blieb unverändert.

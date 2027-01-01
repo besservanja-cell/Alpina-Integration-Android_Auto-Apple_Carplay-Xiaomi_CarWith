@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.10)
 project(alpina_carwith_nbt LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 11)
+# Strict C++98 matches QNX SDP 6.5.0 GCC 4.4.2 (`-V4.4.2,gcc_ntox86_cpp -lang-c++`).
+set(CMAKE_CXX_STANDARD 98)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 

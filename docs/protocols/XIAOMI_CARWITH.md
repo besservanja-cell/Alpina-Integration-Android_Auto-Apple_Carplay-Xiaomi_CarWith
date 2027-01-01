@@ -45,31 +45,31 @@ Das Original-NBT im Alpina B3 (2013) besitzt **keinen Touchscreen**. Da CarWith/
 - **`MENU`:** Sofortige Rückkehr ins Original-BMW-iDrive.
 - **`PDC` / Rückwärtsgang:** Zwingender sofortiger Vorrang der Fahrzeuganzeige (unveränderbare Sicherheitsregel).
 
-## 5. Bekannte Open-Source-Referenzen & belegte Primärdetails
+## 5. Bekannte Open-Source-Referenzen & direkt im Quellcode belegte Details
 
-Bei der Recherche identifizierte Projekte (Lizenzbedingungen vor etwaiger Wiederverwendung immer prüfen; hier dienen sie nur als Protokoll-Orientierung):
-- `wangxso/mcarplay` – Android-App (Smartphone-Seite), empfängt CarWith über lokale CarLife-Kanäle und reicht sie an Wireless-CarPlay weiter. **Kein** fertiger Linux- oder QNX-Empfänger; Mikrofon/Anruf-Uplink ausdrücklich nicht enthalten.
-  - **(a) Belegte lokale CarLife-TCP-Ports:** `7240` (Cmd, 8-Byte-Kommandoframe), `8240` (Video H.264, 1280×720-Test belegt), `9240` (Media-Audio), `9241` (TTS-Audio), `9242` (Voice-Kanal), `9340` (Touch/Input-Test belegt), `9440` (7. Kanal, Funktion nicht belegt).
-- `PiggyBackBayonet/MiAuto` – Car-seitige Android-Hülle für ICCOA CarLink. **Wichtig:** Das eigentliche `app/libs/icar-sdk.dex` fehlt im Repository (nur Compile-Stubs), und **32-bit-x86-Headunits** können das SDK nicht ausführen. Daher ist **Baidu CarLife** der primäre offene Pfad für `HU_NBT` (QNX 6.5 x86).
-- `OneAboveAll1964/ft-app` – Smartphone-Seite von Baidu CarLife (ICCOA experimentell). `docs/wireless-connection.md` dokumentiert folgenden RFCOMM-Bootstrap (FT-Interpretation, nicht normativ):
-  - `0x00100001` `MD_WIRELESS_INFO_REQUEST` (Telefon → HU)
-  - `0x00108002` `HU_WIRELESS_INFO` (HU → Telefon)
-  - `0x00100004` `MD_TARGET_INFO_REQUEST` (Telefon → HU)
-  - `0x00108005` `HU_TARGET_INFO` (HU → Telefon)
-  - `0x00100006` `HU_IP_REQUEST` (HU → Telefon)
-  - `0x00100007` `MD_WIFI_IP` (Telefon → HU)
-  - `0x00108009` `HU_STATUS` (HU → Telefon)
-  - Nach Wi-Fi-Direct: Discovery auf UDP `7999`, Hello an Group Owner auf UDP `8999`.
-- **Android AOA 1.0/2.0 (Transportstandard belegt, CarWith-Auswahlstrings nicht):**
-  - Control-Requests: `51` (Protokollversion, LE u16), `52` (Strings `0..5`, NUL-terminiertes UTF-8), `53` (Start Accessory).
-  - Google-VID `0x18D1`, PIDs `0x2D00` (Accessory), `0x2D01` (Accessory + ADB), `0x2D02–0x2D05` (AOA 2.0 + Audio).
-  - Für Linux-USB-Vortests steht [`scripts/carwith_adb_forward.sh`](../../scripts/carwith_adb_forward.sh) (`adb forward` für `7240 8240 9240 9241 9242 9340 9440`) bereit – dies ist ein Transport-Test, keine fertige Projektion.
+### Baidu CarLife 4.0 (`wangxso/mcarplay`: `tools/carlife_probe.py`, `CarLifeProtocol.kt`, `CarWithVideoNegotiation.kt`)
+- **Ports:** `7240` (Cmd), `8240` (Video H.264), `9240` (Media), `9241` (TTS), `9242` (Voice), `9340` (Touch), `9440` (Data).
+- **Framing (Big-Endian):**
+  - Control/Touch (8 Byte, `>HHI`): `[0..2] u16 len (max 65535)`, `[2..4] u16 reserved (0)`, `[4..8] u32 msg_type`.
+  - Media/Video (12 Byte, `>III`): **`[0..4] u32 len (max 2,000,000)`**, **`[4..8] u32 timestamp_ms`**, **`[8..12] u32 msg_type`**.
+- **ADB-Start-Activity (Xiaomi CarWith):** `com.miui.carlink/.castfwk.usb.CarlifeAdbActivity`.
+- **Exakte Message-IDs (Hex):**
+  - Control: `0x18001` `HU_PROTOCOL_VERSION` (Init-Body `\x08\x04\x10\x01`), `0x10002` `MD_PROTOCOL_MATCH`, `0x18003` `HU_INFO`, `0x10004` `MD_INFO`, `0x10051` `MD_FEATURE_REQUEST`, `0x18052` `HU_FEATURE_RESPONSE` (bei exakter Geometrie inkl. `DISABLE_RESOLUTION_OPTION=1`), `0x18007` `VIDEO_ENCODER_INIT` (Protobuf Felder `1=width, 2=height, 3=fps`), `0x10008` `VIDEO_ENCODER_INIT_DONE`, `0x18009` `VIDEO_ENCODER_START`, `0x1800A` `VIDEO_ENCODER_PAUSE`, `0x18025` `HU_GO_TO_FOREGROUND`, `0x18026` `HU_GO_TO_BACKGROUND`, `0x18027` `HU_STATISTICS`, `0x18048/0x10049/0x1804A/0x1004B/0x1804C` Auth, `0x1006A/0x1806B/0x1006C/0x1806D/0x1006E` AES-Setup (hier nicht rekonstruiert).
+  - Media/Audio: `0x20001` `VIDEO_FRAME`, `0x20002` `VIDEO_HEARTBEAT`, `0x30001` `MEDIA_INIT`, `0x30006` `MEDIA_DATA`, `0x40001` `NAVI_TTS_INIT`, `0x40003` `NAVI_TTS_DATA`, `0x50003` `VR_AUDIO_DATA`.
+  - Input: `0x68002` (`425986`) `TOUCH_DOWN`, `0x68003` (`425987`) `TOUCH_UP`, `0x68004` (`425988`) `TOUCH_MOVE`, `0x68008` `TOUCH_CAR_HARD_KEY_CODE`.
+- **Native CarLife-HardKey-Codes (iDrive 4):** `6` Knob CW (`NextFocus`), `7` Knob CCW (`PreviousFocus`), `14` Back, `15` Seek-, `16` Seek+, `20` OK (`Select`), `21–24` Left/Right/Up/Down, `31` Media, `33` VR/Voice (`34`/`35` als Platzhalter).
 
-*(Hinweis: Keines dieser Projekte ist ein fertiger BMW-NBT-QNX-6.5-Empfänger. Die Portierung und iDrive-4-Anpassung ist genau die Eigenleistung dieses Projekts.)*
+### ICCOA CarLink (`113324561/iccoa-carplay-sink/docs/iccoa-protocol-notes.md`)
+- Statische Analyse zeigt: **ICCOA CarLink basiert auf Miracast / Wi-Fi Display (WFD) über Wi-Fi Direct (P2P)** – keine mDNS-Discovery, sondern WFD Information Element (IE) in P2P-Probe-Frames.
+- RTSP M1–M7 mit `Transport: RTP/AVP/%s;unicast;client_port=...;server_port=...`, **UIBC** für Touch/Key-Rückkanal und ICCOA-/OSC-Erweiterungsparametern (`iccoa_support_fusion`, `iccoa_support_hevc`, `iccoaFusionResolutions`, `osc_display_mode`, `osc_rotates_with_content`, `osc_audio_encrypt*`, `wfd_car_display_mode`, `wfd_videosize_capability`).
+- Hinweis zu `PiggyBackBayonet/MiAuto`: Proprietäres `icar-sdk.dex` fehlt im Repo und unterstützt kein 32-bit-x86 → **Baidu CarLife 4.0** bleibt der primäre offene Pfad für `HU_NBT` (QNX 6.5 x86).
+
+### `OneAboveAll1964/ft-app` & Android AOA 1.0/2.0
+- `ft-app` (`docs/wireless-connection.md`): RFCOMM-Bootstrap `0x00100001..0x00108009`, Wi-Fi-Direct UDP `7999` / `8999`.
+- **Android AOA:** Control-Requests `51` (Version), `52` (Strings `0..5`), `53` (Start); VID `0x18D1`, PIDs `0x2D00–0x2D05`.
+- Linux-USB-Vortest: [`scripts/carwith_adb_forward.sh`](../../scripts/carwith_adb_forward.sh) (`adb forward` für `7240 8240 9240 9241 9242 9340 9440`).
 
 ## 6. Offene Fragen vor Abschluss von M3
 
-- **Belegt:** HyperOS-Build **`4.0.36.0.XEOCNXM.D02`** (China-ROM `CNXM`, Systemsprache Deutsch).
-- **Nicht belegt:** Vollständige Bytebelegung/Endianness/Magic des 8-Byte-CarLife-Headers auf HyperOS 4, aktuelle `.proto`-Definitionen inkl. Xiaomi-Erweiterungen, Mikrofon-Uplink, konkrete AOA-Strings für CarWith sowie ICCOA-GATT-UUIDs / Advertisement-Bytes / Pairing-Formate (wegen fehlendem `icar-sdk.dex` in `MiAuto`).
-- Konkreter Handshake-/Codec-Parameter-Test (1280×480 @ 30/60 fps) gegen `nbt_sim` am Laptop via `scripts/carwith_adb_forward.sh`.
-- Prüfung, ob Audio im CarLife-/CarLink-Modus besser über den Datenstream oder über paralleles BT-Audio (HFP/A2DP) auf dem 2013er NBT läuft.
+- **Belegt:** HyperOS-Build **`4.0.36.0.XEOCNXM.D02`** (China-ROM `CNXM`, Systemsprache Deutsch), CarLife-4.0-Header/IDs/Key-Codes (oben).
+- **Offen:** Konkreter Handshake-/Codec-Test (1280×480 @ 30/60 fps) mit dem echten Xiaomi 18 Pro Max gegen den Laptop (`scripts/carwith_adb_forward.sh`), P2P-Gruppenrollen & IE-Details von ICCOA CarLink auf Xiaomi HyperOS, sowie Mikrofon-Uplink.

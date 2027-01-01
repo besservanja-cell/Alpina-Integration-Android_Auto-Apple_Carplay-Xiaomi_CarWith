@@ -87,7 +87,11 @@ pub fn CarLifeReceiver.start(mut r: CarLifeReceiver)
             fail err
         },
     }
-    let hu_pairs: Vec<(str, str)> = [("headunit", "HU_NBT"), ("display", "1280x480")]
+    let hu_pairs: Vec<(str, str)> = [
+        ("headunit", "HU_NBT"),
+        ("display", "1280x480"),
+        ("DISABLE_RESOLUTION_OPTION", "1"),
+    ]
     let hu_bytes = encode_feature_pairs(hu_pairs) catch {
         err => {
             fail_link(mut r, err)
