@@ -1,9 +1,18 @@
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <string>
 #include <vector>
+#include "alpina/carlife_client.hpp"
+#include "alpina/carlife_pb.hpp"
 #include "alpina/carwith.hpp"
+#include "alpina/config.hpp"
 #include "alpina/core.hpp"
 #include "alpina/idrive_hmi.hpp"
 #include "alpina/qnx_hal.hpp"
@@ -345,6 +354,192 @@ void test_launcher_media_triple_and_favorite_buttons() {
     CHECK(s.state() == core::SessionState::Streaming);
 }
 
+void test_carlife_pb_parity() {
+    std::vector<uint8_t> ver_bytes;
+    carlife_pb::pb_encode_protocol_version(carlife_pb::ProtocolVersion(4, 1), ver_bytes);
+    CHECK(ver_bytes.size() == 4);
+    CHECK(ver_bytes[0] == 0x08 && ver_bytes[1] == 0x04 && ver_bytes[2] == 0x10 && ver_bytes[3] == 0x01);
+    carlife_pb::ProtocolVersion vdec;
+    CHECK(carlife_pb::pb_decode_protocol_version(ver_bytes, vdec) == carwith::WireError::None);
+    CHECK(vdec.major == 4 && vdec.minor == 1);
+
+    std::vector<uint8_t> vid_bytes;
+    carlife_pb::pb_encode_video_format(carlife_pb::VideoFormat(1280, 480, 60), vid_bytes);
+    carlife_pb::VideoFormat vf;
+    CHECK(carlife_pb::pb_decode_video_format(vid_bytes, vf) == carwith::WireError::None);
+    CHECK(vf.width == 1280 && vf.height == 480 && vf.fps == 60);
+
+    std::vector<uint8_t> pt_bytes;
+    carlife_pb::pb_encode_touch_point(carwith::TouchPoint(680, 240), pt_bytes);
+    carwith::TouchPoint pt;
+    CHECK(carlife_pb::pb_decode_touch_point(pt_bytes, pt) == carwith::WireError::None);
+    CHECK(pt.x == 680 && pt.y == 240);
+
+    std::vector<uint8_t> hk_bytes;
+    carlife_pb::pb_encode_hard_key(carwith::KEY_FOCUS_NEXT, hk_bytes);
+    uint32_t hk = 0;
+    CHECK(carlife_pb::pb_decode_hard_key(hk_bytes, hk) == carwith::WireError::None);
+    CHECK(hk == 6);
+
+    std::vector<uint8_t> info_bytes;
+    carlife_pb::pb_encode_device_info(carlife_pb::DeviceInfo("Xiaomi", "18ProMax", "CarWith"), info_bytes);
+    carlife_pb::DeviceInfo info;
+    CHECK(carlife_pb::pb_decode_device_info(info_bytes, info) == carwith::WireError::None);
+    CHECK(info.brand == "Xiaomi" && info.model == "18ProMax" && info.sdk == "CarWith");
+
+    std::vector<carlife_pb::FeatureInt> feats;
+    feats.push_back(carlife_pb::FeatureInt("DISABLE_RESOLUTION_OPTION", 1));
+    feats.push_back(carlife_pb::FeatureInt("CONTENT_ENCRYPTION", 1));
+    std::vector<uint8_t> fbytes;
+    CHECK(carlife_pb::pb_encode_feature_map(feats, fbytes) == carwith::WireError::None);
+    std::vector<carlife_pb::FeatureInt> fout;
+    CHECK(carlife_pb::pb_decode_feature_map(fbytes, fout) == carwith::WireError::None);
+    CHECK(fout.size() == 2 && fout[0].key == "DISABLE_RESOLUTION_OPTION" && fout[0].value == 1);
+
+    uint8_t bad_varint[2] = {0x80, 0x80};
+    uint64_t val = 0;
+    size_t next = 0;
+    CHECK(carlife_pb::pb_decode_varint(bad_varint, 2, 0, val, next) == carwith::WireError::TruncatedFrame);
+}
+
+void test_runtime_config_loader() {
+    config::RuntimeConfig cfg;
+    std::string err;
+    CHECK(config::load_runtime_config(ALPINA_EXAMPLE_CONFIG_PATH, cfg, err));
+    CHECK(cfg.display_width == 1280 && cfg.display_height == 480 && cfg.target_fps == 60);
+    CHECK(cfg.launcher.media_triple_press && cfg.launcher.media_press_interval_ms == 750);
+    CHECK(cfg.launcher.has_favorite_button && cfg.launcher.favorite_button == 6);
+    CHECK(cfg.usb_carlife_enabled && cfg.wireless_ble_wifi_enabled);
+    CHECK(cfg.pdc_override_enabled && cfg.menu_override_enabled);
+
+    // Safety invariant rejection: disabling PDC override must fail.
+    CHECK(!config::parse_runtime_config_text("{\"pdc_reverse_camera_always_overrides\": false}", cfg, err));
+    // Safety invariant rejection: favorite button outside 1..8 must fail.
+    CHECK(!config::parse_runtime_config_text("{\"favorite_button\": 9}", cfg, err));
+}
+
+int bind_ephemeral_loopback(uint16_t& out_port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(fd >= 0);
+    struct sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    CHECK(bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0);
+    CHECK(listen(fd, 1) == 0);
+    socklen_t len = sizeof(addr);
+    CHECK(getsockname(fd, reinterpret_cast<struct sockaddr*>(&addr), &len) == 0);
+    out_port = ntohs(addr.sin_port);
+    return fd;
+}
+
+bool send_raw(int fd, const std::vector<uint8_t>& buf) {
+    size_t sent = 0;
+    while (sent < buf.size()) {
+        ssize_t n = send(fd, &buf[sent], buf.size() - sent, 0);
+        if (n <= 0) return false;
+        sent += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+void run_mock_carlife_server(int l_cmd, int l_vid) {
+    int cmd_fd = accept(l_cmd, NULL, NULL);
+    int vid_fd = accept(l_vid, NULL, NULL);
+    close(l_cmd);
+    close(l_vid);
+    if (cmd_fd < 0 || vid_fd < 0) _exit(10);
+
+    carwith::ChannelDecoder dec(carwith::CarLifeChannel::Cmd);
+    uint8_t buf[4096];
+    bool sent_handshake = false;
+    bool sent_video = false;
+    while (!sent_video) {
+        ssize_t n = recv(cmd_fd, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        if (dec.push(buf, static_cast<size_t>(n)) != carwith::WireError::None) break;
+        while (true) {
+            bool has = false;
+            carwith::WireFrame fr;
+            if (dec.next_frame(has, fr) != carwith::WireError::None || !has) break;
+            if (fr.msg_type == carwith::CarLifeMsgType::ProtocolVersion && !sent_handshake) {
+                sent_handshake = true;
+                std::vector<uint8_t> vp, ip, fp, out;
+                carlife_pb::pb_encode_protocol_version(carlife_pb::ProtocolVersion(4, 1), vp);
+                carwith::encode_ctrl(carwith::CarLifeMsgType::ProtocolVersionMatch, vp, out);
+                send_raw(cmd_fd, out);
+                carlife_pb::pb_encode_device_info(carlife_pb::DeviceInfo("Xiaomi", "Mock18", "CarWith"), ip);
+                carwith::encode_ctrl(carwith::CarLifeMsgType::MdInfo, ip, out);
+                send_raw(cmd_fd, out);
+                carwith::encode_ctrl(carwith::CarLifeMsgType::FeatureConfigRequest, fp, out);
+                send_raw(cmd_fd, out);
+            } else if (fr.msg_type == carwith::CarLifeMsgType::VideoEncoderInit) {
+                carlife_pb::VideoFormat req;
+                if (carlife_pb::pb_decode_video_format(fr.payload, req) != carwith::WireError::None) _exit(11);
+                std::vector<uint8_t> dp, out;
+                carlife_pb::pb_encode_video_format(req, dp);
+                carwith::encode_ctrl(carwith::CarLifeMsgType::VideoEncoderInitDone, dp, out);
+                send_raw(cmd_fd, out);
+            } else if (fr.msg_type == carwith::CarLifeMsgType::VideoEncoderStart) {
+                std::vector<uint8_t> h264, frame;
+                h264.push_back(0x00);
+                h264.push_back(0x00);
+                h264.push_back(0x00);
+                h264.push_back(0x01);
+                h264.push_back(0x65);
+                carwith::encode_media(carwith::CarLifeMsgType::VideoData, 16, h264, frame);
+                send_raw(vid_fd, frame);
+                sent_video = true;
+                break;
+            }
+        }
+    }
+    close(cmd_fd);
+    close(vid_fd);
+    _exit(sent_video ? 0 : 12);
+}
+
+void test_carlife_posix_tcp_loopback() {
+    uint16_t cmd_port = 0;
+    uint16_t vid_port = 0;
+    int l_cmd = bind_ephemeral_loopback(cmd_port);
+    int l_vid = bind_ephemeral_loopback(vid_port);
+
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        run_mock_carlife_server(l_cmd, l_vid);
+    }
+    close(l_cmd);
+    close(l_vid);
+
+    carlife_client::CarLifeProbeConfig pcfg;
+    pcfg.host = "127.0.0.1";
+    pcfg.cmd_port = cmd_port;
+    pcfg.video_port = vid_port;
+    pcfg.timeout_ms = 3000;
+    pcfg.width = 1280;
+    pcfg.height = 480;
+    pcfg.fps = 60;
+    pcfg.prefer_exact_resolution = true;
+
+    carlife_client::CarLifeProbeReport report;
+    std::string err;
+    bool ok = carlife_client::run_carlife_probe(pcfg, report, err);
+    int status = 0;
+    CHECK(waitpid(pid, &status, 0) == pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    if (!ok) {
+        std::cerr << "loopback probe failed: " << err << "\n";
+    }
+    CHECK(ok);
+    CHECK(report.connected && report.version_matched && report.md_info_received && report.video_init_done);
+    CHECK(report.video_frames_received == 1);
+    CHECK(report.device_info.brand == "Xiaomi" && report.device_info.model == "Mock18");
+    CHECK(report.negotiated_video.width == 1280 && report.negotiated_video.height == 480);
+}
+
 } // namespace
 
 int main() {
@@ -354,6 +549,9 @@ int main() {
     test_iccoa_wire_and_handover();
     test_oem_replay_parity();
     test_launcher_media_triple_and_favorite_buttons();
-    std::cout << "All 6 C++98 parity tests passed.\n";
+    test_carlife_pb_parity();
+    test_runtime_config_loader();
+    test_carlife_posix_tcp_loopback();
+    std::cout << "All 9 C++98 parity tests passed.\n";
     return 0;
 }

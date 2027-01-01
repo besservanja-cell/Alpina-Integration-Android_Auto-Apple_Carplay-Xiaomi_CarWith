@@ -230,3 +230,25 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
   - `config/alpina_b3_nbt.example.json`: `"activation"`-Block + `"transport.mode": "dual_auto"` (USB + Wireless aktiv) + `android_auto`/`apple_carplay` auf `enabled: false`.
   - `packages/idrive_hmi/README.md` und `docs/ZIELKLAERUNG.md` aktualisiert.
 - `docs/research/` blieb unverändert. Reale Fahrzeug-Tasten-Dekodierung (MOST/`nbt_knob`) bleibt Aufgabe der QNX-6.5-HAL-Anbindung.
+
+## 2027-01-01 – Antigravity (CarLife-4.0-Protobuf-Codec, Runtime-Config & POSIX-TCP-Probe)
+
+**Was wurde umgesetzt:**
+- **Blood (`packages/proto_carwith`):**
+  - `carlife_pb.blood`: Abhängigkeitsfreier LEB128-Varint-/Field-Codec für Baidu CarLife 4.0 (`ProtocolVersion`, `VideoFormat`, `TouchPoint`, `CarHardKey`, `DeviceInfo` mit Feldern `4`/`14`/`20`, `PbFeatureMap` via `std.SecureMap<str, u32>`). Modulkopfkommentar von `///` auf `//` korrigiert.
+  - `carlife_pb_tests.blood`: Golden-Vector `[0x08, 0x04, 0x10, 0x01]` (`4.1`), Round-Trips, `DISABLE_RESOLUTION_OPTION=1` sowie Ablehnung fehlerhafter Varints/Auflösungen.
+- **C++98 (`targets/nbt_qnx65_x86`, `-std=c++98 -Wall -Wextra -Werror -pedantic`):**
+  - `carlife_pb.hpp/.cpp`: Strikte C++98-Portierung von `carlife_pb.blood`.
+  - `config.hpp/.cpp`: Flat-JSON-`RuntimeConfig`-Loader (`--config <json>`) mit harten Sicherheitsinvarianten (`pdc_reverse_camera_always_overrides == true`, `menu_key_returns_to_oem_idrive == true`, `favorite_button` in `1..8` oder `null`, gültige Display-Maße).
+  - `carlife_client.hpp/.cpp`: Live-POSIX-TCP-CarLife-4.0-Probe (`--probe-carlife [host] [--cmd-port P] [--video-port P] [--timeout-ms MS]`) inkl. `select()`-Timeout, `QNXNTO`-Link gegen `socket` und korrigiertem `peer_closed`-Drain, damit bereite Video-Frames beim gleichzeitigen EOF auf dem Kommandokanal nicht verworfen werden.
+  - `CMakeLists.txt`, `src/main.cpp` und `tests/parity_tests.cpp` erweitert (Tests #7–#9 inkl. POSIX-`fork()`/`waitpid()`-Loopback-Server).
+- **Doku:** `packages/proto_carwith/README.md`, `targets/nbt_qnx65_x86/README.md` und `README.md` aktualisiert. `docs/research/` blieb unverändert.
+
+**Testergebnisse:**
+- Blood 0.0.29 (`--frozen`): `check` ok, `test` **53/53** bestanden (`BLOOD_NO_VERDICT_CACHE=1`), `lint` **0 Befunde**, `nbt_sim`-Replay `Replay OK (19 Ereignisse)`.
+- C++98 Release-Build (`GCC 13.3.0`, `-Werror -pedantic`): **0 Warnungen**, `ctest` **1/1** (`alpina_parity_tests`, **9/9** Prüfblöcke inkl. Loopback-TCP-Test), `--config` `Config OK`, `--replay` `C++ Parity Replay OK (19 events)`.
+- `scripts/package_nbt_bundle.sh` + `sha256sum -c SHA256SUMS`: ✅ OK.
+
+**Nächster Schritt (nur mit echter Hardware prüfbar):**
+- 5-Schritte-Read-Only-Check am Fahrzeug (`iDrive` + `OBDLink CX` gemäß [`docs/ZIELKLAERUNG.md`](ZIELKLAERUNG.md)).
+- Realer USB-/ADB-Laptop-Test mit dem **Xiaomi 18 Pro Max (`4.0.36.0.XEOCNXM.D02`)** via `scripts/carwith_adb_forward.sh` und `alpina_carwith_nbt --probe-carlife` (ohne Umgehung von CarWith-Authentifizierung/Verschlüsselung).

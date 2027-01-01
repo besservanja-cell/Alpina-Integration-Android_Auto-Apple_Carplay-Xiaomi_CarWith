@@ -10,6 +10,9 @@ Spezifikation: [`docs/protocols/XIAOMI_CARWITH.md`](../../docs/protocols/XIAOMI_
   - `FeatureConfig` auf Basis von **`std.SecureMap<str, str>`** (SipHash-1-3) gegen HashDoS bei untrusted Netzwerkdaten.
 - **`input_mapper.blood`:**
   - `HardKey`-Modus (direkte Übersetzung aller `idrive_hmi.Key`-Events) und `VirtualCursor`-Modus (strict auf `0..1279 × 0..479` geklemmter Cursor für touch-lose iDrive-4-Bedienung).
+- **`carlife_pb.blood` & `carlife_pb_tests.blood`:**
+  - Abhängigkeitsfreier Protobuf-Wire-Encoder/-Decoder für Baidu CarLife 4.0 (LEB128-Varint mit Overflow-/Truncated-Prüfung, `ProtocolVersion`, `VideoFormat`, `TouchPoint`, `CarHardKey`, `DeviceInfo` mit Feldern `4`/`14`/`20`, `PbFeatureMap` auf Basis von `std.SecureMap<str, u32>`).
+  - Golden-Vector-Test (`[0x08, 0x04, 0x10, 0x01]` für `4.1`), Round-Trips, `DISABLE_RESOLUTION_OPTION=1` sowie Zurückweisung fehlerhafter Varints/Auflösungen.
 - **`carlife_session.blood`:**
   - `CarLifeReceiver`: 1280×480-Handshake, H.264-Video- und LE-i16-PCM-Audio-Weiterleitung an `core.Session`, Input-Rückkanal auf Spur 6.
   - Sofortiges `GoToBackground` + `VideoEncoderPause` bei `PDC`/`Reverse`/`Warning`/`MENU`; sicheres Landen in `Backgrounded`, falls ein OEM-Override schon während des Handshakes eintrifft; `GoToForeground` + `VideoEncoderStart` erst nach erneutem `BackLong`.

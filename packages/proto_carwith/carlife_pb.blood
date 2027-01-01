@@ -1,0 +1,351 @@
+namespace proto_carwith
+
+// Dependency-free Protobuf wire encoder/decoder for Baidu CarLife 4.0
+// matching `wangxso/mcarplay` (`CarLifeProtocol.kt` & `tools/carlife_probe.py`).
+
+pub fn pb_encode_varint(mut out: Vec<u8>, value: u64) {
+    let v = value
+    while v > 0x7F {
+        out.push_byte(((v & 0x7F) | 0x80).to_u8())
+        v = v >> 7
+    }
+    out.push_byte(v.to_u8())
+}
+
+/// Decode one unsigned LEB128 varint starting at `pos`, returning `(value, next_pos)`.
+/// Rejects truncated input and varints exceeding 10 bytes (64-bit overflow).
+pub fn pb_decode_varint(data: [u8], pos: u64) -> (u64, u64) fails { transport.TransportError } {
+    let result: u64 = 0
+    let shift: u64 = 0
+    let idx = pos
+    let step: u64 = 0
+    while step < 10 {
+        if idx >= data.len() { fail .TruncatedFrame }
+        let b = data[idx].to_u64()
+        idx += 1
+        if step == 9 && (b & 0x7E) != 0 { fail .InvalidHeader }
+        result = result | ((b & 0x7F) << shift)
+        if (b & 0x80) == 0 {
+            return (result, idx)
+        }
+        shift += 7
+        step += 1
+    }
+    fail .InvalidHeader
+}
+
+pub fn pb_write_int(mut out: Vec<u8>, field_num: u32, value: u64) {
+    pb_encode_varint(mut out, (field_num.to_u64() << 3))
+    pb_encode_varint(mut out, value)
+}
+
+pub fn pb_write_bytes(mut out: Vec<u8>, field_num: u32, payload: [u8]) {
+    pb_encode_varint(mut out, (field_num.to_u64() << 3) | 2)
+    pb_encode_varint(mut out, payload.len())
+    out.push_bytes(payload)
+}
+
+pub fn pb_write_str(mut out: Vec<u8>, field_num: u32, s: str) {
+    pb_write_bytes(mut out, field_num, std.bytes.of_str(s))
+}
+
+priv fn pb_skip_field(data: [u8], pos: u64, wire_type: u64) -> u64 fails { transport.TransportError } {
+    match wire_type {
+        0 => {
+            let (_v, next) = pb_decode_varint(data, pos)?
+            next
+        },
+        1 => {
+            if pos > data.len() || data.len() - pos < 8 { fail .TruncatedFrame }
+            pos + 8
+        },
+        2 => {
+            let (len, next) = pb_decode_varint(data, pos)?
+            if next > data.len() || len > data.len() - next { fail .TruncatedFrame }
+            next + len
+        },
+        5 => {
+            if pos > data.len() || data.len() - pos < 4 { fail .TruncatedFrame }
+            pos + 4
+        },
+        _ => fail .InvalidHeader,
+    }
+}
+
+priv fn pb_read_len_delimited(data: [u8], pos: u64) -> (Vec<u8>, u64) fails { transport.TransportError } {
+    let (len, next) = pb_decode_varint(data, pos)?
+    let slice = transport.slice_checked(data, next, len)?
+    (slice, next + len)
+}
+
+priv fn pb_bytes_to_str(move bytes: Vec<u8>) -> str fails { transport.TransportError } {
+    std.bytes.Bytes.from_vec(move bytes).into_str() catch {
+        _ => fail .InvalidHeader,
+    }
+}
+
+/// CarLife 4.0 `HU_PROTOCOL_VERSION` / `MD_PROTOCOL_MATCH` (`field 1 = major`, `field 2 = minor`).
+/// For `(4, 1)` produces exact golden wire bytes `[0x08, 0x04, 0x10, 0x01]`.
+pub fn pb_encode_protocol_version(v: ProtocolVersion) -> Vec<u8> {
+    let out: Vec<u8> = []
+    pb_write_int(mut out, 1, v.major.to_u64())
+    pb_write_int(mut out, 2, v.minor.to_u64())
+    out
+}
+
+pub fn pb_decode_protocol_version(data: [u8]) -> ProtocolVersion fails { transport.TransportError } {
+    let pos: u64 = 0
+    let has_major = false
+    let has_minor = false
+    let major: u16 = 0
+    let minor: u16 = 0
+    while pos < data.len() {
+        let (tag, after_tag) = pb_decode_varint(data, pos)?
+        let field = tag >> 3
+        let wire = tag & 7
+        if wire == 0 && (field == 1 || field == 2) {
+            let (val, next) = pb_decode_varint(data, after_tag)?
+            if val > 65535 { fail .InvalidHeader }
+            if field == 1 {
+                major = val.to_u16()
+                has_major = true
+            } else {
+                minor = val.to_u16()
+                has_minor = true
+            }
+            pos = next
+        } else {
+            pos = pb_skip_field(data, after_tag, wire)?
+        }
+    }
+    if !has_major || !has_minor { fail .TruncatedFrame }
+    ProtocolVersion { major: major, minor: minor }
+}
+
+/// CarLife 4.0 `VIDEO_ENCODER_INIT` / `INIT_DONE` (`field 1 = width`, `field 2 = height`, `field 3 = fps`).
+pub fn pb_encode_video_format(cfg: VideoConfig) -> Vec<u8> {
+    let out: Vec<u8> = []
+    pb_write_int(mut out, 1, cfg.width.to_u64())
+    pb_write_int(mut out, 2, cfg.height.to_u64())
+    pb_write_int(mut out, 3, cfg.fps.to_u64())
+    out
+}
+
+pub fn pb_decode_video_format(data: [u8]) -> VideoConfig fails { transport.TransportError } {
+    let pos: u64 = 0
+    let has_w = false
+    let has_h = false
+    let has_f = false
+    let width: u64 = 0
+    let height: u64 = 0
+    let fps: u64 = 0
+    while pos < data.len() {
+        let (tag, after_tag) = pb_decode_varint(data, pos)?
+        let field = tag >> 3
+        let wire = tag & 7
+        if wire == 0 && (field == 1 || field == 2 || field == 3) {
+            let (val, next) = pb_decode_varint(data, after_tag)?
+            if field == 1 {
+                width = val
+                has_w = true
+            } else if field == 2 {
+                height = val
+                has_h = true
+            } else {
+                fps = val
+                has_f = true
+            }
+            pos = next
+        } else {
+            pos = pb_skip_field(data, after_tag, wire)?
+        }
+    }
+    if !has_w || !has_h || !has_f { fail .TruncatedFrame }
+    if width == 0 || width > 8192 || height == 0 || height > 8192 || fps == 0 || fps > 240 {
+        fail .InvalidHeader
+    }
+    VideoConfig { width: width.to_u16(), height: height.to_u16(), fps: fps.to_u8() }
+}
+
+/// CarLife 4.0 `TOUCH_DOWN` / `TOUCH_UP` / `TOUCH_MOVE` (`field 1 = x`, `field 2 = y`).
+pub fn pb_encode_touch_point(pt: TouchPoint) -> Vec<u8> {
+    let out: Vec<u8> = []
+    pb_write_int(mut out, 1, pt.x.to_u64())
+    pb_write_int(mut out, 2, pt.y.to_u64())
+    out
+}
+
+pub fn pb_decode_touch_point(data: [u8]) -> TouchPoint fails { transport.TransportError } {
+    let pos: u64 = 0
+    let has_x = false
+    let has_y = false
+    let x: u64 = 0
+    let y: u64 = 0
+    while pos < data.len() {
+        let (tag, after_tag) = pb_decode_varint(data, pos)?
+        let field = tag >> 3
+        let wire = tag & 7
+        if wire == 0 && (field == 1 || field == 2) {
+            let (val, next) = pb_decode_varint(data, after_tag)?
+            if val > 65535 { fail .InvalidHeader }
+            if field == 1 {
+                x = val
+                has_x = true
+            } else {
+                y = val
+                has_y = true
+            }
+            pos = next
+        } else {
+            pos = pb_skip_field(data, after_tag, wire)?
+        }
+    }
+    if !has_x || !has_y { fail .TruncatedFrame }
+    TouchPoint { x: x.to_u16(), y: y.to_u16() }
+}
+
+/// CarLife 4.0 `TOUCH_CAR_HARD_KEY_CODE` (`field 1 = key_code`).
+pub fn pb_encode_hard_key(code: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    pb_write_int(mut out, 1, code.to_u64())
+    out
+}
+
+pub fn pb_decode_hard_key(data: [u8]) -> u32 fails { transport.TransportError } {
+    let pos: u64 = 0
+    while pos < data.len() {
+        let (tag, after_tag) = pb_decode_varint(data, pos)?
+        let field = tag >> 3
+        let wire = tag & 7
+        if wire == 0 && field == 1 {
+            let (val, _next) = pb_decode_varint(data, after_tag)?
+            if val > 0xFFFFFFFF { fail .InvalidHeader }
+            return val.to_u32()
+        }
+        pos = pb_skip_field(data, after_tag, wire)?
+    }
+    fail .TruncatedFrame
+}
+
+/// CarLife 4.0 `MD_INFO` / `HU_INFO` device identity fields (`4=brand`, `14=model`, `20=sdk`).
+@derive(Eq)
+pub struct DeviceInfo {
+    pub brand: str
+    pub model: str
+    pub sdk: str
+}
+
+pub fn pb_encode_device_info(info: DeviceInfo) -> Vec<u8> {
+    let out: Vec<u8> = []
+    pb_write_str(mut out, 4, info.brand)
+    pb_write_str(mut out, 14, info.model)
+    pb_write_str(mut out, 20, info.sdk)
+    out
+}
+
+pub fn pb_decode_device_info(data: [u8]) -> DeviceInfo fails { transport.TransportError } {
+    let pos: u64 = 0
+    let brand: Option<str> = .None
+    let model: Option<str> = .None
+    let sdk: Option<str> = .None
+    while pos < data.len() {
+        let (tag, after_tag) = pb_decode_varint(data, pos)?
+        let field = tag >> 3
+        let wire = tag & 7
+        if wire == 2 && (field == 4 || field == 14 || field == 20) {
+            let (bytes, next) = pb_read_len_delimited(data, after_tag)?
+            let s = pb_bytes_to_str(move bytes)?
+            if field == 4 {
+                brand = .Some(s)
+            } else if field == 14 {
+                model = .Some(s)
+            } else {
+                sdk = .Some(s)
+            }
+            pos = next
+        } else {
+            pos = pb_skip_field(data, after_tag, wire)?
+        }
+    }
+    let .Some(b) = brand else { fail .TruncatedFrame }
+    let .Some(m) = model else { fail .TruncatedFrame }
+    let .Some(k) = sdk else { fail .TruncatedFrame }
+    DeviceInfo { brand: b, model: m, sdk: k }
+}
+
+/// CarLife 4.0 `HU_FEATURE_RESPONSE` (`0x18052`):
+/// `field 1 = count`, repeated `field 2 = { field 1 = key, field 2 = int_value }`.
+/// Backed by `std.SecureMap<str, u32>` (SipHash-1-3) against HashDoS on untrusted input.
+pub struct PbFeatureMap {
+    priv map: std.SecureMap<str, u32>
+}
+
+pub fn pb_encode_feature_map(pairs: Vec<(str, u32)>) -> Vec<u8> fails { transport.TransportError } {
+    if pairs.len() > MAX_FEATURE_ENTRIES { fail .FrameTooLarge }
+    let out: Vec<u8> = []
+    pb_write_int(mut out, 1, pairs.len())
+    let i: u64 = 0
+    while i < pairs.len() {
+        let (k, v) = pairs[i]
+        let entry: Vec<u8> = []
+        pb_write_str(mut entry, 1, k)
+        pb_write_int(mut entry, 2, v.to_u64())
+        pb_write_bytes(mut out, 2, entry)
+        i += 1
+    }
+    out
+}
+
+priv fn pb_decode_feature_entry(entry: [u8]) -> (str, u32) fails { transport.TransportError } {
+    let pos: u64 = 0
+    let key_opt: Option<str> = .None
+    let val_opt: Option<u32> = .None
+    while pos < entry.len() {
+        let (tag, after_tag) = pb_decode_varint(entry, pos)?
+        let field = tag >> 3
+        let wire = tag & 7
+        if field == 1 && wire == 2 {
+            let (bytes, next) = pb_read_len_delimited(entry, after_tag)?
+            key_opt = .Some(pb_bytes_to_str(move bytes)?)
+            pos = next
+        } else if field == 2 && wire == 0 {
+            let (v, next) = pb_decode_varint(entry, after_tag)?
+            if v > 0xFFFFFFFF { fail .InvalidHeader }
+            val_opt = .Some(v.to_u32())
+            pos = next
+        } else {
+            pos = pb_skip_field(entry, after_tag, wire)?
+        }
+    }
+    let .Some(k) = key_opt else { fail .TruncatedFrame }
+    let .Some(v) = val_opt else { fail .TruncatedFrame }
+    (k, v)
+}
+
+pub fn PbFeatureMap.decode(data: [u8], key: std.crypto.SipKey) -> PbFeatureMap fails { transport.TransportError } {
+    let map: std.SecureMap<str, u32> = std.SecureMap.with_key<str, u32>(key)
+    let pos: u64 = 0
+    let count: u64 = 0
+    while pos < data.len() {
+        let (tag, after_tag) = pb_decode_varint(data, pos)?
+        let field = tag >> 3
+        let wire = tag & 7
+        if field == 2 && wire == 2 {
+            count += 1
+            if count > MAX_FEATURE_ENTRIES { fail .FrameTooLarge }
+            let (entry, next) = pb_read_len_delimited(data, after_tag)?
+            let (k, v) = pb_decode_feature_entry(entry)?
+            map.insert(move k, move v)
+            pos = next
+        } else {
+            pos = pb_skip_field(data, after_tag, wire)?
+        }
+    }
+    PbFeatureMap { map: map }
+}
+
+pub fn PbFeatureMap.len(m: PbFeatureMap) -> u64 { m.map.len() }
+
+pub fn PbFeatureMap.get(m: PbFeatureMap, key: str) -> Option<u32> {
+    m.map.get_cloned_str(key)
+}

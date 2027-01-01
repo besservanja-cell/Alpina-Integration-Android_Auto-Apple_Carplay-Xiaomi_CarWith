@@ -1,0 +1,53 @@
+namespace proto_carwith
+
+priv const PB_TEST_KEY: [u8; 16] = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]
+
+priv fn pb_test_sip_key() -> std.crypto.SipKey {
+    std.crypto.SipKey.from_bytes(PB_TEST_KEY)
+}
+
+test "carlife 4.0 protobuf codec matches golden bytes and round-trips all messages" {
+    // Golden byte vector from wangxso/mcarplay carlife_probe.py: version 4.1 == 0x08 0x04 0x10 0x01.
+    let vbytes = pb_encode_protocol_version(ProtocolVersion { major: 4, minor: 1 })
+    assert vbytes == [0x08, 0x04, 0x10, 0x01]
+    assert pb_decode_protocol_version(vbytes)? == ProtocolVersion { major: 4, minor: 1 }
+
+    // Video format 1280x480@60.
+    let vid = VideoConfig { width: 1280, height: 480, fps: 60 }
+    let vid_bytes = pb_encode_video_format(vid)
+    assert pb_decode_video_format(vid_bytes)? == vid
+
+    // Touch click (680, 240) and native CarHardKey (knob CW = 6, OK = 20).
+    let pt = TouchPoint { x: 680, y: 240 }
+    assert pb_decode_touch_point(pb_encode_touch_point(pt))? == pt
+    assert pb_decode_hard_key(pb_encode_hard_key(KEY_FOCUS_NEXT))? == 6
+    assert pb_decode_hard_key(pb_encode_hard_key(KEY_SELECT))? == 20
+
+    // DeviceInfo (fields 4, 14, 20).
+    let info = DeviceInfo { brand: "HU_NBT", model: "AlpinaB3", sdk: "CarWith" }
+    assert pb_decode_device_info(pb_encode_device_info(info))? == info
+
+    // Feature map with DISABLE_RESOLUTION_OPTION=1.
+    let fbytes = pb_encode_feature_map([("DISABLE_RESOLUTION_OPTION", 1), ("CONTENT_ENCRYPTION", 1)])?
+    let fmap = PbFeatureMap.decode(fbytes, pb_test_sip_key())?
+    assert fmap.len() == 2
+    assert fmap.get("DISABLE_RESOLUTION_OPTION") == .Some(1)
+    assert fmap.get("CONTENT_ENCRYPTION") == .Some(1)
+    assert fmap.get("MISSING") == .None
+}
+
+test "carlife 4.0 protobuf decoder rejects truncated varints, bad lengths, and invalid video dimensions" {
+    // Unterminated varint.
+    assert (try pb_decode_varint([0x80, 0x80], 0)).err() == .Some(.TruncatedFrame)
+    // Oversized >10-byte varint.
+    assert (try pb_decode_varint([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01], 0)).err() == .Some(.InvalidHeader)
+    // Unknown wire type 3.
+    assert (try pb_decode_protocol_version([0x0B])).err() == .Some(.InvalidHeader)
+    // Video width = 0 or fps > 240 must fail.
+    let bad_vid = pb_encode_video_format(VideoConfig { width: 0, height: 480, fps: 60 })
+    assert (try pb_decode_video_format(bad_vid)).err() == .Some(.InvalidHeader)
+    let bad_fps = pb_encode_video_format(VideoConfig { width: 1280, height: 480, fps: 250 })
+    assert (try pb_decode_video_format(bad_fps)).err() == .Some(.InvalidHeader)
+    // Truncated length-delimited field in DeviceInfo.
+    assert (try pb_decode_device_info([0x22, 0x10, 0x41, 0x42])).err() == .Some(.TruncatedFrame)
+}
