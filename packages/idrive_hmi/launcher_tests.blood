@@ -1,0 +1,131 @@
+namespace idrive_hmi
+
+priv service LaunchClockCtrl {
+    fn set_ms(ms: u64)
+}
+
+priv layer LaunchTestHal: core.Display, core.AudioOut, core.Clock, core.Log, LaunchClockCtrl {
+    let now_cell: std.cell.Cell<u64> = std.cell.Cell.new(1000)
+    fn set_ms(ms: u64) { now_cell.set(ms) }
+    fn monotonic_ms() -> u64 { now_cell.get() }
+    fn select(_s: core.Source) {}
+    fn present(_f: core.VideoFrame) {}
+    fn route(_s: core.Source) {}
+    fn play(_p: core.AudioPcm) {}
+    fn transition(_at: u64, _b: core.SessionState, _a: core.SessionState, _e: core.SessionEvent) {}
+}
+
+test "3x MEDIA launches within interval and ignores slow or partial taps" {
+    provide { LaunchTestHal } {
+        let launcher = Launcher.new(LauncherConfig {})
+        let s = core.Session.new(.XiaomiCarWith, .BluetoothWifi)
+
+        // Two quick presses are not enough.
+        LaunchClockCtrl.set_ms(1000)
+        assert launcher.handle(mut s, .Media, .Rotary) == .Consumed
+        LaunchClockCtrl.set_ms(1300)
+        assert launcher.handle(mut s, .Media, .Rotary) == .Consumed
+        assert s.state() == .Idle
+
+        // A pause longer than 750 ms resets the sequence to press #1.
+        LaunchClockCtrl.set_ms(2200)
+        assert launcher.handle(mut s, .Media, .Rotary) == .Consumed
+        assert s.state() == .Idle
+        LaunchClockCtrl.set_ms(2600)
+        assert launcher.handle(mut s, .Media, .Rotary) == .Consumed
+        assert s.state() == .Idle
+        LaunchClockCtrl.set_ms(3000)
+        assert launcher.handle(mut s, .Media, .Rotary) == .TriggeredProject
+        assert s.state() == .Discovering
+
+        // While Streaming, MEDIA forwards normally as a key.
+        s.dispatch(.Discovered)
+        s.dispatch(.HandshakeComplete)
+        assert s.state() == .Streaming
+        assert launcher.handle(mut s, .Media, .Rotary) == .ForwardedKey(.Media)
+        assert s.state() == .Streaming
+
+        // From Backgrounded (after MENU), 3x MEDIA resumes projection.
+        assert launcher.handle(mut s, .Menu, .Rotary) == .Consumed
+        assert s.state() == .Backgrounded
+        LaunchClockCtrl.set_ms(4000)
+        assert launcher.handle(mut s, .Media, .Rotary) == .Consumed
+        LaunchClockCtrl.set_ms(4200)
+        assert launcher.handle(mut s, .Media, .Rotary) == .Consumed
+        LaunchClockCtrl.set_ms(4400)
+        assert launcher.handle(mut s, .Media, .Rotary) == .TriggeredProject
+        assert s.state() == .Streaming
+    }
+}
+
+test "favorite button 6 supports live long-press binding and leaves button 8 (Sportanzeigen) untouched" {
+    provide { LaunchTestHal } {
+        let cfg = LauncherConfig { favorite_button: .None }
+        let launcher = Launcher.new(cfg)
+        let s = core.Session.new(.XiaomiCarWith, .Usb)
+        s.dispatch(.Project)
+        s.dispatch(.Discovered)
+        s.dispatch(.HandshakeComplete)
+        assert s.state() == .Streaming
+
+        // Program button 6 by holding it while CarWith is active (like BMW Sportanzeigen on button 8).
+        assert launcher.handle(mut s, .FavoriteLong(6), .Rotary) == .BoundFavorite(6)
+        assert launcher.config.favorite_button == .Some(6)
+
+        // Return to OEM iDrive via MENU.
+        assert launcher.handle(mut s, .Menu, .Rotary) == .Consumed
+        assert s.state() == .Backgrounded
+
+        // Button 8 (Sportanzeigen) is untouched and never triggers CarWith.
+        assert launcher.handle(mut s, .FavoriteShort(8), .Rotary) == .Consumed
+        assert launcher.handle(mut s, .FavoriteLong(8), .Rotary) == .Consumed
+        assert s.state() == .Backgrounded
+
+        // Invalid button numbers outside 1..8 are ignored.
+        assert !is_valid_favorite(0)
+        assert !is_valid_favorite(9)
+        assert launcher.handle(mut s, .FavoriteShort(0), .Rotary) == .Consumed
+        assert launcher.handle(mut s, .FavoriteLong(9), .Rotary) == .Consumed
+
+        // Short press on 6 launches CarWith immediately.
+        assert launcher.handle(mut s, .FavoriteShort(6), .Rotary) == .TriggeredProject
+        assert s.state() == .Streaming
+
+        // Long press on 6 while Backgrounded also launches CarWith.
+        assert launcher.handle(mut s, .Menu, .Rotary) == .Consumed
+        assert s.state() == .Backgrounded
+        assert launcher.handle(mut s, .FavoriteLong(6), .Rotary) == .TriggeredProject
+        assert s.state() == .Streaming
+    }
+}
+
+test "PDC and MENU reset partial MEDIA taps and block favorite or triple-MEDIA launch" {
+    provide { LaunchTestHal } {
+        let launcher = Launcher.new(LauncherConfig {})
+        let s = core.Session.new(.XiaomiCarWith, .BluetoothWifi)
+
+        LaunchClockCtrl.set_ms(1000)
+        assert launcher.handle(mut s, .Media, .Rotary) == .Consumed
+        LaunchClockCtrl.set_ms(1200)
+        assert launcher.handle(mut s, .Media, .Rotary) == .Consumed
+
+        // PDC fires before 3rd tap: resets tap counter and blocks launch.
+        assert launcher.handle(mut s, .Pdc(true), .Rotary) == .Consumed
+        LaunchClockCtrl.set_ms(1300)
+        assert launcher.handle(mut s, .Media, .Rotary) == .Consumed
+        assert s.state() == .Idle
+        assert launcher.handle(mut s, .FavoriteShort(6), .Rotary) == .Consumed
+        assert launcher.handle(mut s, .FavoriteLong(6), .Rotary) == .Consumed
+        assert s.state() == .Idle
+
+        // After PDC clears, old partial count is gone so 1 tap does not trigger launch.
+        assert launcher.handle(mut s, .Pdc(false), .Rotary) == .Consumed
+        LaunchClockCtrl.set_ms(1400)
+        assert launcher.handle(mut s, .Media, .Rotary) == .Consumed
+        assert s.state() == .Idle
+
+        // Favorite button 6 launches cleanly once PDC is clear.
+        assert launcher.handle(mut s, .FavoriteShort(6), .Rotary) == .TriggeredProject
+        assert s.state() == .Discovering
+    }
+}

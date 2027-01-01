@@ -212,3 +212,21 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
 - **QNX SDP 6.5.0 Kompatibilität:** `targets/nbt_qnx65_x86/` komplett auf striktes **C++98** (`-std=c++98 -Wall -Wextra -Werror -pedantic`, ohne `nullptr`/`enum class`/`<cstdint>`) umgestellt, passend für **GCC 4.4.2 (`-V4.4.2,gcc_ntox86_cpp -lang-c++`)**. Toolchain-Datei entsprechend angepasst.
 - **ICCOA CarLink:** Erkenntnis aus `113324561/iccoa-carplay-sink/docs/iccoa-protocol-notes.md` in `docs/protocols/XIAOMI_CARWITH.md` festgehalten (basiert auf **Miracast / Wi-Fi Display P2P** + RTSP M1–M7 + RTP/AVP + UIBC).
 - Keine weiteren Perplexity-Recherchen nötig, bis die echten Auto-/Laptop-Tests vorliegen. `docs/research/` blieb unverändert.
+
+## 2027-01-01 – Antigravity (Aktivierung: 3× `MEDIA` & Favoritentasten `1–8`, Dual-Transport-Konfig)
+
+**Nutzerwunsch:** USB-Port im Auto unsicher → beide Transportoptionen aktiv lassen; Projektion per **3× `MEDIA`** oder per **BMW-Favoritentaste `6`** (live umprogrammierbar per langem Drücken, lässt **Sportanzeigen auf Taste `8`** unberührt).
+
+**Was wurde umgesetzt:**
+- **Blood (`packages/core`, `packages/idrive_hmi`):**
+  - `domain.blood`: `FavoriteShort(u8)` und `FavoriteLong(u8)` ergänzt.
+  - `controller.blood`: `Action.Ignore` ergänzt; Favoritentasten werden nie als Telefon-Taste weitergeleitet.
+  - `launcher.blood`: Konfigurierbarer `Launcher` (`media_triple_press = true`, `750 ms`, `favorite_button = .Some(6)`, `allow_live_rebind_on_long_press = true`, `favorite_long_also_launches = true`, `back_long_enabled = true`). `PDC`/`Reverse`/`Warning`/`MENU` setzen den Klickzähler sofort zurück und übersteuern alles.
+  - `launcher_tests.blood`: 3 neue Tests (3× `MEDIA` Timing/Resume, Live-Belegung Taste `6` vs. Taste `8`, `PDC`/`MENU`-Priorität).
+- **C++98 (`targets/nbt_qnx65_x86`):**
+  - `core.hpp`, `idrive_hmi.hpp`, `idrive_hmi.cpp`: 1-zu-1-Portierung von `FavoriteShort`/`FavoriteLong` und `Launcher`.
+  - `tests/parity_tests.cpp`: 6. Parity-Test `test_launcher_media_triple_and_favorite_buttons()`.
+- **Konfiguration & Doku:**
+  - `config/alpina_b3_nbt.example.json`: `"activation"`-Block + `"transport.mode": "dual_auto"` (USB + Wireless aktiv) + `android_auto`/`apple_carplay` auf `enabled: false`.
+  - `packages/idrive_hmi/README.md` und `docs/ZIELKLAERUNG.md` aktualisiert.
+- `docs/research/` blieb unverändert. Reale Fahrzeug-Tasten-Dekodierung (MOST/`nbt_knob`) bleibt Aufgabe der QNX-6.5-HAL-Anbindung.

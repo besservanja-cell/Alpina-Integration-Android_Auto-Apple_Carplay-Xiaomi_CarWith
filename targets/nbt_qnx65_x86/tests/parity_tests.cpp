@@ -24,18 +24,19 @@ namespace {
 
 class MockHal : public core::IDisplay, public core::IAudioOut, public core::IClock, public core::ILog {
 public:
-    MockHal() : screen(core::Source::Oem), audio(core::Source::Oem), transitions(0) {}
+    MockHal() : screen(core::Source::Oem), audio(core::Source::Oem), now_ms(1000), transitions(0) {}
     void select(core::Source::Value source) { screen = source; }
     bool present(const core::VideoFrame&) { return true; }
     void route(core::Source::Value source) { audio = source; }
     bool play(const core::AudioPcm&) { return true; }
-    uint64_t monotonic_ms() const { return 42; }
+    uint64_t monotonic_ms() const { return now_ms; }
     void transition(uint64_t, core::SessionState::Value, core::SessionState::Value, const core::SessionEvent&) {
         ++transitions;
     }
 
     core::Source::Value screen;
     core::Source::Value audio;
+    uint64_t now_ms;
     size_t transitions;
 };
 
@@ -296,6 +297,54 @@ void test_oem_replay_parity() {
     CHECK(events == 19);
 }
 
+void test_launcher_media_triple_and_favorite_buttons() {
+    MockHal mock;
+    core::Hal hal(&mock, &mock, &mock, &mock);
+    hmi::LauncherConfig cfg;
+    cfg.has_favorite_button = false;
+    hmi::Launcher launcher(cfg);
+    core::Session s(core::ProtocolId::XiaomiCarWith, core::TransportKind::BluetoothWifi);
+
+    // Slow/partial MEDIA taps must not launch; 3 taps within 750 ms launch.
+    mock.now_ms = 1000;
+    CHECK(launcher.handle(s, hal, core::InputEvent::simple(core::InputEventKind::Media), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
+    mock.now_ms = 1300;
+    CHECK(launcher.handle(s, hal, core::InputEvent::simple(core::InputEventKind::Media), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
+    mock.now_ms = 2200;
+    CHECK(launcher.handle(s, hal, core::InputEvent::simple(core::InputEventKind::Media), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
+    mock.now_ms = 2600;
+    CHECK(launcher.handle(s, hal, core::InputEvent::simple(core::InputEventKind::Media), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
+    mock.now_ms = 3000;
+    CHECK(launcher.handle(s, hal, core::InputEvent::simple(core::InputEventKind::Media), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::TriggeredProject);
+    CHECK(s.state() == core::SessionState::Discovering);
+
+    s.dispatch(core::SessionEvent::discovered(), hal);
+    s.dispatch(core::SessionEvent::handshake_complete(), hal);
+    CHECK(s.state() == core::SessionState::Streaming);
+
+    // Long-press favorite button 6 while Streaming binds it (like Sportanzeigen on 8).
+    hmi::LaunchOutcome bound = launcher.handle(s, hal, core::InputEvent::favorite_long(6), hmi::Navigation::Rotary);
+    CHECK(bound.kind == hmi::LaunchOutcomeKind::BoundFavorite && bound.button == 6);
+    CHECK(launcher.config().has_favorite_button && launcher.config().favorite_button == 6);
+
+    // MENU hides projection; button 8 (Sportanzeigen) is untouched; button 6 launches.
+    CHECK(launcher.handle(s, hal, core::InputEvent::simple(core::InputEventKind::Menu), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
+    CHECK(s.state() == core::SessionState::Backgrounded);
+    CHECK(launcher.handle(s, hal, core::InputEvent::favorite_short(8), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
+    CHECK(launcher.handle(s, hal, core::InputEvent::favorite_long(8), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
+    CHECK(s.state() == core::SessionState::Backgrounded);
+
+    // PDC overrides and blocks both FavoriteShort(6) and FavoriteLong(6).
+    CHECK(launcher.handle(s, hal, core::InputEvent::pdc(true), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
+    CHECK(launcher.handle(s, hal, core::InputEvent::favorite_short(6), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
+    CHECK(launcher.handle(s, hal, core::InputEvent::favorite_long(6), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
+    CHECK(s.state() == core::SessionState::Backgrounded);
+
+    CHECK(launcher.handle(s, hal, core::InputEvent::pdc(false), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::Consumed);
+    CHECK(launcher.handle(s, hal, core::InputEvent::favorite_short(6), hmi::Navigation::Rotary).kind == hmi::LaunchOutcomeKind::TriggeredProject);
+    CHECK(s.state() == core::SessionState::Streaming);
+}
+
 } // namespace
 
 int main() {
@@ -304,6 +353,7 @@ int main() {
     test_carlife_wire_and_pcm();
     test_iccoa_wire_and_handover();
     test_oem_replay_parity();
-    std::cout << "All 5 C++98 parity tests passed.\n";
+    test_launcher_media_triple_and_favorite_buttons();
+    std::cout << "All 6 C++98 parity tests passed.\n";
     return 0;
 }

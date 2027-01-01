@@ -8,9 +8,12 @@ Stand: 2027-01-01. Die grundlegenden Projektentscheidungen sind getroffen; erste
   - Beleg: Screenshot [`docs/evidence/xiaomi_carwith_settings.jpg`](evidence/xiaomi_carwith_settings.jpg) zeigt aktiviertes „Verbinden und benachrichtigen“ sowie die Verbindungsoptionen **„Über CarLife verbinden“** (Baidu CarLife) und **„EasyConnection“**.
   - Kein natives Android Auto / Apple CarPlay auf diesem Gerät laut Nutzerangabe und Händlerdatenblatt.
 - **Weitere Zielprotokolle (zurückgestellt):** **Android Auto** (**M4**) und **Apple CarPlay** (**M5**) sind bewusst zurückgestellt und werden erst ergänzt, nachdem **Xiaomi CarWith** vollständig läuft und erprobt ist.
-- **Verbindungswunsch:** Drahtlos gewünscht („per Bluetooth“). Technisch korrekt umgesetzt als:
-  - **Bluetooth / BLE** für Discovery, Pairing & Handover → **Wi-Fi Direct / 5-GHz-WLAN-AP** für Video, Audio und Eingabe (reines Bluetooth reicht physikalisch nicht für Videoprojektion).
-  - **USB-Kabel** bleibt als zuverlässige Baseline und Fallback erhalten.
+- **Verbindungswunsch (beide Pfade aktiv):** Da noch unsicher ist, ob der USB-Port im Auto zuverlässig funktioniert und ob internes WLAN verbaut ist, bleiben **beide Transportoptionen** parallel vorbereitet und konfigurierbar:
+  - **Wireless:** Bluetooth / BLE für Discovery & Handover → Wi-Fi Direct / 5-GHz-WLAN für Video, Audio und Eingabe (reines Bluetooth reicht physikalisch nicht für Videoprojektion).
+  - **USB-Kabel:** Baidu CarLife 4.0 als direkte Baseline und Fallback.
+- **Aktivierung am iDrive 4 (beide konfigurierbar):**
+  - **3× `MEDIA`-Taste** kurz hintereinander (Standardzeitfenster `750 ms`).
+  - **BMW-Favoritentaste `1–8`** (Standard **`6`**); langes Drücken einer Taste `1–8` bei aktiver Projektion programmiert den Shortcut live um – genau wie bei den **Sportanzeigen auf Taste `8`**, die dadurch unangetastet bleibt.
 - **Entwicklungsvorgehen (2 Phasen):**
   - **Phase A:** Erst alles sauber in **Blood** (`anomalyco/blood`) auf dem Host entwickeln und gegen `nbt_sim` (1280×480) sowie das reale Xiaomi testen.
   - **Phase B:** Danach Portierung/Umschreibung auf die Zielplattform **BMW NBT / QNX 6.5 x86** („BMW-Sprache“).

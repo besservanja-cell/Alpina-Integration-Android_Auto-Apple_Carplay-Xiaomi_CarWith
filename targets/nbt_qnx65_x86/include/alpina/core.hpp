@@ -131,21 +131,27 @@ struct InputEventKind {
         WheelVoice = 15,
         Pdc = 16,
         Reverse = 17,
-        Warning = 18
+        Warning = 18,
+        FavoriteShort = 19,
+        FavoriteLong = 20
     };
 };
 
 struct InputEvent {
     InputEventKind::Value kind;
     bool active;
+    uint8_t button;
 
-    InputEvent() : kind(InputEventKind::Menu), active(false) {}
-    InputEvent(InputEventKind::Value k, bool act) : kind(k), active(act) {}
+    InputEvent() : kind(InputEventKind::Menu), active(false), button(0) {}
+    InputEvent(InputEventKind::Value k, bool act) : kind(k), active(act), button(0) {}
+    InputEvent(InputEventKind::Value k, bool act, uint8_t btn) : kind(k), active(act), button(btn) {}
 
-    static InputEvent simple(InputEventKind::Value k) { return InputEvent(k, false); }
-    static InputEvent pdc(bool on) { return InputEvent(InputEventKind::Pdc, on); }
-    static InputEvent reverse(bool on) { return InputEvent(InputEventKind::Reverse, on); }
-    static InputEvent warning(bool on) { return InputEvent(InputEventKind::Warning, on); }
+    static InputEvent simple(InputEventKind::Value k) { return InputEvent(k, false, 0); }
+    static InputEvent pdc(bool on) { return InputEvent(InputEventKind::Pdc, on, 0); }
+    static InputEvent reverse(bool on) { return InputEvent(InputEventKind::Reverse, on, 0); }
+    static InputEvent warning(bool on) { return InputEvent(InputEventKind::Warning, on, 0); }
+    static InputEvent favorite_short(uint8_t btn) { return InputEvent(InputEventKind::FavoriteShort, false, btn); }
+    static InputEvent favorite_long(uint8_t btn) { return InputEvent(InputEventKind::FavoriteLong, false, btn); }
 };
 
 class IDisplay {

@@ -7,13 +7,23 @@
     "expected_map_prefix": "NEXT",
     "has_touchscreen": false,
     "controller": "idrive4_rotary",
-    "internal_wifi_verified": false
+    "internal_wifi_verified": false,
+    "usb_port_verified": false
   },
   "display": {
     "width": 1280,
     "height": 480,
     "target_fps": 60,
     "fallback_fps": 30
+  },
+  "activation": {
+    "media_triple_press": true,
+    "media_press_interval_ms": 750,
+    "favorite_button": 6,
+    "favorite_long_also_launches": true,
+    "allow_live_rebind_on_long_press": true,
+    "back_long_enabled": true,
+    "notes": "Favorite buttons 1..8 supported; default 6 leaves e.g. button 8 untouched for BMW Sportanzeigen. Long-pressing a favorite button while CarWith is active rebinds it."
   },
   "protocols": {
     "priority_order": [
@@ -29,17 +39,21 @@
       ]
     },
     "android_auto": {
-      "enabled": true
+      "enabled": false,
+      "note": "Deferred until Xiaomi CarWith works end-to-end."
     },
     "apple_carplay": {
-      "enabled": true,
-      "note": "Requires valid authentication/MFi path on real hardware; mocked in Phase A."
+      "enabled": false,
+      "note": "Deferred until Xiaomi CarWith works end-to-end; requires valid authentication/MFi path on real hardware."
     }
   },
   "transport": {
+    "mode": "dual_auto",
+    "usb_carlife_enabled": true,
+    "wireless_ble_wifi_enabled": true,
     "preferred_wireless_flow": "bluetooth_ble_discovery_then_wifi_5ghz",
     "usb_fallback_enabled": true,
-    "notes": "Plain Bluetooth bandwidth is insufficient for 60fps video projection; video/audio/input stream over Wi-Fi Direct/AP or USB."
+    "notes": "Both USB (Baidu CarLife 4.0) and wireless (BLE/BT discovery then Wi-Fi) stay enabled because the car USB port and internal Wi-Fi are not yet verified. Plain Bluetooth bandwidth is insufficient for 60fps video."
   },
   "safety": {
     "pdc_reverse_camera_always_overrides": true,

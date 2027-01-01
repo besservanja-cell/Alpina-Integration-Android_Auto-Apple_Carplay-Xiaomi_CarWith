@@ -10,7 +10,7 @@ pub enum Key {
 }
 
 @derive(Copy, Eq)
-pub enum Action { Session(core.SessionEvent), Key(Key) }
+pub enum Action { Session(core.SessionEvent), Key(Key), Ignore }
 
 /// Decode one iDrive 4 event. Safety and focus ownership never become phone keys.
 pub fn translate(input: core.InputEvent, mode: Navigation) -> Action {
@@ -34,6 +34,7 @@ pub fn translate(input: core.InputEvent, mode: Navigation) -> Action {
         .WheelPrevious => .Key(.PreviousTrack),
         .WheelNext => .Key(.NextTrack),
         .WheelVoice => .Key(.Voice),
+        .FavoriteShort(_) | .FavoriteLong(_) => .Ignore,
     }
 }
 
@@ -46,6 +47,7 @@ pub fn handle(mut session: core.Session, input: core.InputEvent, mode: Navigatio
             .None
         },
         .Key(key) => if session.state() == .Streaming { .Some(key) } else { .None },
+        .Ignore => .None,
     }
 }
 

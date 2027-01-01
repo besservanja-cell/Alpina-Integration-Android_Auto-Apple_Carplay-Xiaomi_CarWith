@@ -21,7 +21,33 @@ Action make_key_action(Key::Value k) {
     return a;
 }
 
+Action make_ignore_action() {
+    Action a;
+    a.kind = ActionKind::Ignore;
+    a.session_event = core::SessionEvent::menu();
+    a.key = Key::Select;
+    return a;
+}
+
+LaunchOutcome try_launch(core::Session& session, const core::Hal& hal) {
+    if (session.blocked() ||
+        session.state() == core::SessionState::Streaming ||
+        session.state() == core::SessionState::Disconnected) {
+        return LaunchOutcome::consumed();
+    }
+    session.dispatch(core::SessionEvent::project(), hal);
+    if (session.state() == core::SessionState::Discovering ||
+        session.state() == core::SessionState::Streaming) {
+        return LaunchOutcome::triggered();
+    }
+    return LaunchOutcome::consumed();
+}
+
 } // namespace
+
+bool is_valid_favorite(uint8_t button) {
+    return button >= MIN_FAVORITE_BUTTON && button <= MAX_FAVORITE_BUTTON;
+}
 
 Action translate(const core::InputEvent& input, Navigation::Value mode) {
     switch (input.kind) {
@@ -63,6 +89,9 @@ Action translate(const core::InputEvent& input, Navigation::Value mode) {
             return make_key_action(Key::NextTrack);
         case core::InputEventKind::WheelVoice:
             return make_key_action(Key::Voice);
+        case core::InputEventKind::FavoriteShort:
+        case core::InputEventKind::FavoriteLong:
+            return make_ignore_action();
     }
     return make_key_action(Key::Back);
 }
@@ -75,6 +104,9 @@ bool handle(core::Session& session,
     Action action = translate(input, mode);
     if (action.kind == ActionKind::Session) {
         session.dispatch(action.session_event, hal);
+        return false;
+    }
+    if (action.kind == ActionKind::Ignore) {
         return false;
     }
     if (session.state() == core::SessionState::Streaming) {
@@ -94,6 +126,104 @@ bool poll(core::Session& session,
         return false;
     }
     return handle(session, hal, ev, mode, out_key);
+}
+
+Launcher::Launcher(const LauncherConfig& config)
+    : config_(config),
+      media_press_count_(0),
+      last_media_ms_(0),
+      has_last_media_(false) {}
+
+void Launcher::reset_media_counter() {
+    media_press_count_ = 0;
+    last_media_ms_ = 0;
+    has_last_media_ = false;
+}
+
+LaunchOutcome Launcher::handle(core::Session& session,
+                               const core::Hal& hal,
+                               const core::InputEvent& input,
+                               Navigation::Value mode) {
+    if (input.kind == core::InputEventKind::Pdc ||
+        input.kind == core::InputEventKind::Reverse ||
+        input.kind == core::InputEventKind::Warning ||
+        input.kind == core::InputEventKind::Menu) {
+        reset_media_counter();
+        Key::Value unused_key = Key::Select;
+        alpina::hmi::handle(session, hal, input, mode, unused_key);
+        return LaunchOutcome::consumed();
+    }
+    if (input.kind == core::InputEventKind::BackLong) {
+        reset_media_counter();
+        if (config_.back_long_enabled) {
+            return try_launch(session, hal);
+        }
+        return LaunchOutcome::consumed();
+    }
+    if (input.kind == core::InputEventKind::Media) {
+        if (session.state() == core::SessionState::Streaming) {
+            reset_media_counter();
+            Key::Value key = Key::Select;
+            if (alpina::hmi::handle(session, hal, input, mode, key)) {
+                return LaunchOutcome::forwarded(key);
+            }
+            return LaunchOutcome::consumed();
+        }
+        if (config_.media_triple_press) {
+            uint64_t now = (hal.clock != NULL) ? hal.clock->monotonic_ms() : 0;
+            if (has_last_media_ && now >= last_media_ms_ &&
+                (now - last_media_ms_) <= config_.media_press_interval_ms) {
+                ++media_press_count_;
+            } else {
+                media_press_count_ = 1;
+            }
+            last_media_ms_ = now;
+            has_last_media_ = true;
+            if (media_press_count_ >= 3) {
+                reset_media_counter();
+                return try_launch(session, hal);
+            }
+            return LaunchOutcome::consumed();
+        }
+        reset_media_counter();
+        return LaunchOutcome::consumed();
+    }
+    if (input.kind == core::InputEventKind::FavoriteShort) {
+        reset_media_counter();
+        if (is_valid_favorite(input.button) &&
+            config_.has_favorite_button &&
+            config_.favorite_button == input.button &&
+            session.state() != core::SessionState::Streaming) {
+            return try_launch(session, hal);
+        }
+        return LaunchOutcome::consumed();
+    }
+    if (input.kind == core::InputEventKind::FavoriteLong) {
+        reset_media_counter();
+        if (!is_valid_favorite(input.button)) {
+            return LaunchOutcome::consumed();
+        }
+        if (session.state() == core::SessionState::Streaming &&
+            config_.allow_live_rebind_on_long_press) {
+            config_.has_favorite_button = true;
+            config_.favorite_button = input.button;
+            return LaunchOutcome::bound(input.button);
+        }
+        if (config_.favorite_long_also_launches &&
+            config_.has_favorite_button &&
+            config_.favorite_button == input.button &&
+            session.state() != core::SessionState::Streaming) {
+            return try_launch(session, hal);
+        }
+        return LaunchOutcome::consumed();
+    }
+
+    reset_media_counter();
+    Key::Value key = Key::Select;
+    if (alpina::hmi::handle(session, hal, input, mode, key)) {
+        return LaunchOutcome::forwarded(key);
+    }
+    return LaunchOutcome::consumed();
 }
 
 } // namespace hmi

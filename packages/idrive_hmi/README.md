@@ -9,8 +9,13 @@
 | BACK kurz / lang | Zurück im Telefon / Projektion anfordern |
 | MENU | Sofort zurück zu BMW |
 | PDC, Rückwärtsgang, Warnung | BMW hat Vorrang, bis alle Sperren aufgehoben sind und die Projektion erneut angefordert wird |
-| MEDIA, TEL, NAV | Medien, Telefon, Navigation |
+| MEDIA, TEL, NAV | Medien, Telefon, Navigation (außerhalb `Streaming`: **3× `MEDIA` schnell** = Projektion öffnen) |
+| Favoritentasten `1–8` | Konfigurierbarer Shortcut über [`Launcher`](launcher.blood) (Standard **`6`**, lässt z. B. **`8`** für Sportanzeigen unberührt); langes Drücken einer Taste `1–8` während `Streaming` programmiert sie live um |
 | Lenkrad | Voriger Titel, nächster Titel, Sprachsteuerung |
+
+## Konfigurierbarer Starter (`launcher.blood`)
+- **3× `MEDIA`** innerhalb von `750 ms` (Abstand je Klick) startet/setzt die Projektion fort; `PDC`/`Reverse`/`Warning`/`MENU` setzen den Klickzähler sofort zurück.
+- **BMW-Favoritentasten `1–8`** (`FavoriteShort` / `FavoriteLong`): Standardtaste **`6`**. Kurzer oder langer Druck öffnet CarWith; ein langer Druck während `Streaming` legt die gewählte Taste neu fest (wie bei den BMW-Sportanzeigen auf Taste **`8`**). Unbelegte Tasten bleiben unangetastet.
 
 ## Verifikation
 

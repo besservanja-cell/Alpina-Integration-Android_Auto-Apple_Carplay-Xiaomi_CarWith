@@ -32,5 +32,6 @@ pub enum InputEvent {
     TiltLeft, TiltRight, TiltUp, TiltDown,
     BackShort, BackLong, Menu, Media, Tel, Nav,
     WheelPrevious, WheelNext, WheelVoice,
+    FavoriteShort(u8), FavoriteLong(u8),
     Pdc(bool), Reverse(bool), Warning(bool),
 }

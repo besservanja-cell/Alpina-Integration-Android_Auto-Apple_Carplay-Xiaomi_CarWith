@@ -1,0 +1,141 @@
+namespace idrive_hmi
+
+pub const MIN_FAVORITE_BUTTON: u8 = 1
+pub const MAX_FAVORITE_BUTTON: u8 = 8
+pub const DEFAULT_MEDIA_INTERVAL_MS: u64 = 750
+
+pub fn is_valid_favorite(button: u8) -> bool {
+    button >= MIN_FAVORITE_BUTTON && button <= MAX_FAVORITE_BUTTON
+}
+
+/// Configurable launch shortcuts for Xiaomi CarWith on BMW iDrive 4:
+/// - 3x quick `MEDIA` press (default 750 ms max interval between taps)
+/// - BMW center-console favorite button `1..8` (default `6`, leaving e.g. `8` for Sportanzeigen)
+/// - Live long-press binding while streaming (mirrors native BMW favorite programming)
+/// - Optional legacy `BACK` long-press trigger
+@derive(Copy, Eq, Show)
+pub struct LauncherConfig {
+    pub media_triple_press: bool = true
+    pub media_press_interval_ms: u64 = DEFAULT_MEDIA_INTERVAL_MS
+    pub favorite_button: Option<u8> = .Some(6)
+    pub favorite_long_also_launches: bool = true
+    pub allow_live_rebind_on_long_press: bool = true
+    pub back_long_enabled: bool = true
+}
+
+@derive(Copy, Eq)
+pub enum LaunchOutcome {
+    TriggeredProject,
+    BoundFavorite(u8),
+    ForwardedKey(Key),
+    Consumed,
+}
+
+/// Stateful shortcut detector placed in front of `core.Session` without weakening safety priority.
+@derive(Copy, Eq)
+pub struct Launcher {
+    pub config: LauncherConfig
+    priv media_press_count: u8 = 0
+    priv last_media_ms: u64 = 0
+    priv has_last_media: bool = false
+}
+
+pub fn Launcher.new(config: LauncherConfig) -> Launcher {
+    Launcher { config: config }
+}
+
+pub fn Launcher.reset_media_counter(mut l: Launcher) {
+    l.media_press_count = 0
+    l.last_media_ms = 0
+    l.has_last_media = false
+}
+
+priv fn try_launch(mut session: core.Session) -> LaunchOutcome
+    needs { core.Display, core.AudioOut, core.Clock, core.Log } {
+    if session.blocked() || session.state() == .Streaming || session.state() == .Disconnected {
+        return .Consumed
+    }
+    session.dispatch(.Project)
+    if session.state() == .Discovering || session.state() == .Streaming {
+        .TriggeredProject
+    } else {
+        .Consumed
+    }
+}
+
+/// Process one iDrive 4 event with strict OEM safety priority before shortcut detection.
+pub fn Launcher.handle(mut l: Launcher, mut session: core.Session, input: core.InputEvent, mode: Navigation) -> LaunchOutcome
+    needs { core.Display, core.AudioOut, core.Clock, core.Log } {
+    match input {
+        .Pdc(_) | .Reverse(_) | .Warning(_) | .Menu => {
+            l.reset_media_counter()
+            let _unused = handle(mut session, input, mode)
+            .Consumed
+        },
+        .BackLong => {
+            l.reset_media_counter()
+            if l.config.back_long_enabled {
+                try_launch(mut session)
+            } else {
+                .Consumed
+            }
+        },
+        .Media => {
+            if session.state() == .Streaming {
+                l.reset_media_counter()
+                match handle(mut session, input, mode) {
+                    .Some(key) => .ForwardedKey(key),
+                    .None => .Consumed,
+                }
+            } else if l.config.media_triple_press {
+                let now = core.Clock.monotonic_ms()
+                if l.has_last_media && now >= l.last_media_ms && (now - l.last_media_ms) <= l.config.media_press_interval_ms {
+                    l.media_press_count += 1
+                } else {
+                    l.media_press_count = 1
+                }
+                l.last_media_ms = now
+                l.has_last_media = true
+                if l.media_press_count >= 3 {
+                    l.reset_media_counter()
+                    try_launch(mut session)
+                } else {
+                    .Consumed
+                }
+            } else {
+                l.reset_media_counter()
+                match handle(mut session, input, mode) {
+                    .Some(key) => .ForwardedKey(key),
+                    .None => .Consumed,
+                }
+            }
+        },
+        .FavoriteShort(btn) => {
+            l.reset_media_counter()
+            if is_valid_favorite(btn) && l.config.favorite_button == .Some(btn) && session.state() != .Streaming {
+                try_launch(mut session)
+            } else {
+                .Consumed
+            }
+        },
+        .FavoriteLong(btn) => {
+            l.reset_media_counter()
+            if !is_valid_favorite(btn) { return .Consumed }
+            if session.state() == .Streaming && l.config.allow_live_rebind_on_long_press {
+                l.config.favorite_button = .Some(btn)
+                .BoundFavorite(btn)
+            } else if l.config.favorite_long_also_launches && l.config.favorite_button == .Some(btn) && session.state() != .Streaming {
+                try_launch(mut session)
+            } else {
+                .Consumed
+            }
+        },
+        _ => {
+            l.reset_media_counter()
+            match handle(mut session, input, mode) {
+                .Some(key) => .ForwardedKey(key),
+                .None => .Consumed,
+            }
+        },
+    }
+}
