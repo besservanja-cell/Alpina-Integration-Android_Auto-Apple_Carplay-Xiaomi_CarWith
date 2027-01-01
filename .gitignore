@@ -18,6 +18,8 @@ build/
 dist/
 target/
 out/
+.blood/
+*.blood.cache
 *.o
 *.so
 *.a

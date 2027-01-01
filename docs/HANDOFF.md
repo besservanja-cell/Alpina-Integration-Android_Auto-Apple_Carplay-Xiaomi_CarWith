@@ -21,3 +21,17 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
 - [Zielklärung](ZIELKLAERUNG.md) mit Prüffragen und Vorlage für den ersten Funktionstest ergänzt und in der README verlinkt. In AGENTS.md den Ablauf auf main präzisiert und die Ordnerstruktur als Vorschlag gekennzeichnet.
 - Recherche unverändert. Kein Produktivcode, keine Festlegung auf eine Architektur oder Compiler-Version.
 - Als Nächstes mit dem Nutzer das erste Telefon, das Protokoll, USB oder WLAN und das sichtbare Erfolgskriterium festlegen. Danach die offenen Geräte- und Blood-Nachweise gezielt prüfen.
+
+## 2026-12-31 – Antigravity (Projektstruktur, Architektur & Masterplan)
+
+**Was wurde gemacht:**
+- Nutzer-Screenshot ausgewertet und unter `docs/evidence/xiaomi_carwith_settings.jpg` abgelegt (belegt `com.miui.carlink` / CarWith mit **„Über CarLife verbinden“** und **„EasyConnection“**).
+- 2-Phasen-Architektur in [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) festgelegt: **Phase A** Host-First in **Blood** (`packages/`), **Phase B** Portierung auf **C/C++ für BMW NBT / QNX 6.5 x86** (`targets/nbt_qnx65_x86/`). Inkl. technischer Klarstellung BT/BLE Discovery → Wi-Fi-Streaming vs. USB.
+- Verbindlichen Masterplan **M0–M9** in [`docs/PLAN.md`](PLAN.md) erstellt (Prio 1: Xiaomi CarWith/CarLife & ICCOA CarLink, Prio 2: Android Auto, Prio 3: Apple CarPlay, plus `nbt_sim` und Read-Only ENET `deployer`).
+- Blood-Toolchain-Leitfaden [`docs/BLOOD_TOOLCHAIN.md`](BLOOD_TOOLCHAIN.md) und Protokollspezifikationen unter `docs/protocols/` (`XIAOMI_CARWITH.md`, `ANDROID_AUTO.md`, `APPLE_CARPLAY.md`) angelegt.
+- Modulares Verzeichnis-Skeleton mit README-Stubs unter `packages/`, `targets/nbt_qnx65_x86/`, `scripts/`, `tests/` sowie Beispielkonfiguration `config/alpina_b3_nbt.example.json` angelegt.
+- `.gitignore` um `.blood/` und `*.blood.cache` ergänzt; `AGENTS.md`, `README.md` und `docs/ZIELKLAERUNG.md` aktualisiert.
+- `docs/research/` blieb vollständig unverändert. Kein Produktivcode geschrieben.
+
+**Nächster offener Punkt (Übergabe an OpenAI Codex):**
+- **Meilenstein M0** aus [`docs/PLAN.md`](PLAN.md) starten: Blood (`anomalyco/blood`) installieren, `skills/blood/SKILL.md` lesen, `workspace.blood` + minimale `packages/*/package.blood` (mit minimalen `caps`) anlegen und `blood check`, `blood test`, `blood lint` grün laufen lassen. Danach mit **M1** (`core` + `idrive_hmi` inkl. `pkg/verify`) weitermachen.

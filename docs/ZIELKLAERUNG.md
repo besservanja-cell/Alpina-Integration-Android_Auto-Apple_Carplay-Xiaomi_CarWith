@@ -1,31 +1,38 @@
-# Zielklärung für den ersten Meilenstein
+# Zielklärung & Nachweis-Status
 
-Festgelegt sind Blood, Originaldisplay und iDrive-Bedienung ohne zusätzliche MMI-Box. Die folgenden Fragen sind offen.
+Stand: 2026-12-31. Die grundlegenden Projektentscheidungen sind getroffen; die konkreten Fahrzeug- und Build-Nachweise bleiben für **Phase B (M7)** offen.
 
-## Was soll zuerst funktionieren?
+## Festgelegte Entscheidungen
 
-- Welches Telefon und welches Protokoll haben Vorrang? Android Auto, Apple CarPlay und Xiaomi CarWith jeweils getrennt bewerten.
-- Ist USB für den ersten Erfolg ausreichend oder ist eine drahtlose Verbindung erforderlich?
-- Welche Bedienhandlung muss am Ende gelingen, und was soll dabei auf dem Display zu sehen oder über die Lautsprecher zu hören sein?
+- **Priorität 1:** **Xiaomi 18 Pro Max (China-ROM)** über **Xiaomi CarWith** (`com.miui.carlink`).
+  - Beleg: Screenshot [`docs/evidence/xiaomi_carwith_settings.jpg`](evidence/xiaomi_carwith_settings.jpg) zeigt aktiviertes „Verbinden und benachrichtigen“ sowie die Verbindungsoptionen **„Über CarLife verbinden“** (Baidu CarLife) und **„EasyConnection“**.
+  - Kein natives Android Auto / Apple CarPlay auf diesem Gerät laut Nutzerangabe und Händlerdatenblatt.
+- **Weitere Zielprotokolle:** **Android Auto** (Priorität 2) und **Apple CarPlay** (Priorität 3) ebenfalls im Gesamtumfang vorgesehen.
+- **Verbindungswunsch:** Drahtlos gewünscht („per Bluetooth“). Technisch korrekt umgesetzt als:
+  - **Bluetooth / BLE** für Discovery, Pairing & Handover → **Wi-Fi Direct / 5-GHz-WLAN-AP** für Video, Audio und Eingabe (reines Bluetooth reicht physikalisch nicht für Videoprojektion).
+  - **USB-Kabel** bleibt als zuverlässige Baseline und Fallback erhalten.
+- **Entwicklungsvorgehen (2 Phasen):**
+  - **Phase A:** Erst alles sauber in **Blood** (`anomalyco/blood`) auf dem Host entwickeln und gegen `nbt_sim` (1280×480) sowie das reale Xiaomi testen.
+  - **Phase B:** Danach Portierung/Umschreibung auf die Zielplattform **BMW NBT / QNX 6.5 x86** („BMW-Sprache“).
+- **Sicherheitsrahmen:** Keine MMI-Box, Originaldisplay & iDrive-4-Drehregler bleiben erhalten, `PDC`/Rückfahrkamera und `MENU` übersteuern jederzeit sofort, ENET/OBD2 startet immer read-only mit Backup-/Rollback-Pflicht.
 
-## Welche Nachweise fehlen?
+## Status der erforderlichen Nachweise
 
 | Bereich | Zu dokumentieren | Stand |
 | --- | --- | --- |
-| Fahrzeug | Headunit und Softwarestand aus Versionsanzeige oder lesendem Werkstattbefund. Hinweise sind etwa NEXT und HU_NBT. | Offen |
-| Xiaomi | Vollständiger HyperOS-Build, ROM und etwaige Änderungen. Welches Protokoll hat mit welchem Empfänger über USB oder WLAN funktioniert? | Offen |
-| Drahtloser Betrieb | Falls erforderlich, WLAN-Ausstattung des konkreten NBT prüfen. | Offen |
-| Adapter | Hersteller, Modell und gegebenenfalls belegte ENET-Unterstützung für das gewählte Werkzeug. | Offen |
-| Blood | Compilerquelle und Version klären. Falls Blood direkt auf dem NBT laufen soll, Unterstützung für QNX 6.5 auf x86 einschließlich Laufzeit und Linker prüfen. | Offen |
+| Xiaomi App-Fähigkeiten | Screenshot von `com.miui.carlink` (CarWith): „Über CarLife verbinden“ und „EasyConnection“ sichtbar. | **Belegt** (`docs/evidence/xiaomi_carwith_settings.jpg`) |
+| Zielreihenfolge & Architektur | Prio 1 CarWith/CarLife, danach AA & CarPlay; Phase A in Blood, Phase B QNX 6.5 x86. | **Entschieden** (`docs/PLAN.md`, `docs/ARCHITECTURE.md`) |
+| Fahrzeug | Headunit und Softwarestand aus Versionsanzeige oder lesendem Werkstattbefund. Hinweise sind etwa `NEXT` und `HU_NBT`. | **Offen** (vor M7/M9) |
+| Xiaomi Softwarestand | Vollständiger **HyperOS-Build**, ROM-Zustand und erster dokumentierter Verbindungstest gegen `nbt_sim`. | **Offen** (für M3-Abnahme / M7) |
+| Drahtloser Betrieb | WLAN-Ausstattung des konkreten 2013er NBT prüfen (internes WLAN + Antenne ja/nein; sonst USB-WLAN-Stick). | **Offen** (vor M7/M9) |
+| Adapter | Hersteller, Modell und belegte **ENET**-Unterstützung des vorhandenen OBD2-Adapters. | **Offen** (vor M6/M7-Einsatz am Auto) |
+| Blood Toolchain | Offizielle Quelle `anomalyco/blood` geklärt (Linux/macOS/Windows/Wasm, **kein** QNX 6.5 x86 Target). Genaue installierte Compiler-Version ab M0 pinnen. | **Geklärt (Version ab M0)** |
 
-Eine installierte App allein belegt keine funktionierende Projektion. Ein Test mit einem anderen Empfänger belegt nur diese Kombination. Für CarWith ist ein eigener Empfängernachweis nötig.
+## Vorlage für den ersten realen Verbindungstest (M3 – Xiaomi vs. `nbt_sim`)
 
-## Vorlage für die gemeinsame Entscheidung
-
-- **Erstes Ziel und bewusst zurückgestellte Funktionen** …
-- **Testaufbau** Gerät, Softwarestände, Empfänger, Protokoll und Verbindung …
-- **Aktion und erwartetes Ergebnis** Wenn …, dann …
-- **Beobachtung und Beleg** Datum, tatsächliches Ergebnis, anonymisierte Quelle …
-- **Offene Fragen vor der Architekturentscheidung** …
+- **Testaufbau:** Xiaomi 18 Pro Max (China-ROM, Build: …), Empfänger `nbt_sim` (Commit: …), Protokoll (CarLife USB / ICCOA Wireless).
+- **Aktion und erwartetes Ergebnis:** Wenn …, dann …
+- **Beobachtung und Beleg:** Datum, tatsächliches Ergebnis (Bild/Auflösung, Audio, iDrive-Navigation, Abbruchverhalten), anonymisierte Quelle.
+- **Offene Punkte vor Phase B (QNX 6.5 x86):** …
 
 Grundlage ist der [Entscheidungsbaum der Recherche](research/perplexity_alpina_b3_nbt_xiaomi/12_ENTSCHEIDUNGSBAUM_UND_NAECHSTE_PRUEFUNGEN.md). Keine VIN oder persönlichen Gerätekennungen eintragen.

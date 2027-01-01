@@ -1,0 +1,50 @@
+{
+  "_comment": "Example configuration for Alpina B3 (2013) Original BMW NBT. Contains NO secrets, NO VIN, and NO personal identifiers.",
+  "vehicle": {
+    "model": "Alpina B3",
+    "year": 2013,
+    "expected_headunit": "HU_NBT",
+    "expected_map_prefix": "NEXT",
+    "has_touchscreen": false,
+    "controller": "idrive4_rotary",
+    "internal_wifi_verified": false
+  },
+  "display": {
+    "width": 1280,
+    "height": 480,
+    "target_fps": 60,
+    "fallback_fps": 30
+  },
+  "protocols": {
+    "priority_order": [
+      "xiaomi_carwith",
+      "android_auto",
+      "apple_carplay"
+    ],
+    "xiaomi_carwith": {
+      "enabled": true,
+      "submodules": [
+        "baidu_carlife",
+        "iccoa_carlink"
+      ]
+    },
+    "android_auto": {
+      "enabled": true
+    },
+    "apple_carplay": {
+      "enabled": true,
+      "note": "Requires valid authentication/MFi path on real hardware; mocked in Phase A."
+    }
+  },
+  "transport": {
+    "preferred_wireless_flow": "bluetooth_ble_discovery_then_wifi_5ghz",
+    "usb_fallback_enabled": true,
+    "notes": "Plain Bluetooth bandwidth is insufficient for 60fps video projection; video/audio/input stream over Wi-Fi Direct/AP or USB."
+  },
+  "safety": {
+    "pdc_reverse_camera_always_overrides": true,
+    "menu_key_returns_to_oem_idrive": true,
+    "deployer_default_mode": "read_only",
+    "require_verified_backup_before_write": true
+  }
+}
