@@ -1,0 +1,83 @@
+/// Stylized parking display. The arcs illustrate active signals, not distances.
+namespace nbt_sim
+
+priv fn vehicle(c: Canvas, pdc: bool, reverse: bool) needs { Cairo } {
+    Cairo.save(c)
+    Cairo.translate(c, 655.0, 239.0)
+    for side in 0..2 {
+        let active = pdc || (side == 1 && reverse)
+        for i in 0..4 {
+            let color: u32 = if !active { 0x263345 } else if i == 0 { 0xff685b }
+                else if i == 1 { AMBER } else { MINT }
+            for sector in 0..4 {
+                let a = -PI / 2.0 - 0.64 + sector.to_f64() * 0.32
+                Cairo.arc(c, 0.0, 0.0, 108.0 + i.to_f64() * 15.0, a, a + 0.23)
+                outline(c, color, 8.0, 1.0 - i.to_f64() * 0.11)
+            }
+        }
+        Cairo.rotate(c, PI)
+    }
+    rect(c, -43.0, -91.0, 86.0, 187.0, 0x070e18, 28.0)
+    let body = Cairo.linear(-40.0, 0.0, 40.0, 0.0)
+    stop(body, 0.0, 0x677889)
+    stop(body, 0.13, 0xc4d1de)
+    stop(body, 0.48, 0x92a5b9)
+    stop(body, 0.88, 0xb9c8d3)
+    stop(body, 1.0, 0x526272)
+    gradient(c, body)
+    rounded(c, -40.0, -89.0, 80.0, 178.0, 22.0)
+    Cairo.fill(c)
+    rect(c, -34.0, -48.0, 68.0, 114.0, 0x172436, 19.0)
+    rect(c, -28.0, -17.0, 56.0, 60.0, 0x9aaebf, 9.0)
+    rect(c, -25.0, -13.0, 50.0, 27.0, 0x334456, 6.0)
+    for _ in 0..2 {
+        line(c, 19.0, -82.0, 32.0, -75.0, WHITE, 4.0)
+        line(c, 16.0, 83.0, 33.0, 77.0, 0xe04343, 5.0)
+        line(c, 21.0, -77.0, 26.0, -53.0, 0x718597, 1.4)
+        line(c, 13.0, -86.0, 2.0, -86.0, INK, 4.0)
+        line(c, 39.0, -29.0, 47.0, -25.0, 0xaabccc, 5.0)
+        if reverse { line(c, 7.0, 83.0, 12.0, 83.0, WHITE, 4.0) }
+        Cairo.scale(c, -1.0, 1.0)
+    }
+    Cairo.restore(c)
+}
+
+priv fn safety(c: Canvas, s: Sim) needs { Cairo, std.mem.Arena } {
+    let pdc = s.session.pdc_active()
+    let reverse = s.session.reverse_active()
+    let warning = s.session.warning_active()
+    let accent: u32 = if warning { 0xff7969 } else { AMBER }
+    let glow = Cairo.radial(655.0, 239.0, 20.0, 655.0, 239.0, 355.0)
+    stop(glow, 0.0, if warning { 0x40232a } else { 0x213546 })
+    stop(glow, 1.0, 0x0d1622)
+    gradient(c, glow)
+    Cairo.paint(c)
+    label(c, 44.0, 126.0, "BMW iDrive    /    OEM-VORRANG", 14.0, accent, true)
+    let title: str = if warning { "Warnung" } else if reverse { "Rückwärtsgang" } else { "Park Distance Control" }
+    label(c, 42.0, 187.0, title, 35.0, WHITE, true)
+    label(c, 44.0, 226.0, "Projektion gesperrt", 20.0, 0xc9d3e1)
+    let x: f64 = 44.0
+    let signals: Vec<(bool, str, f64)> = [
+        (pdc, "P   PDC", 90.0), (reverse, "R   Rückwärts", 145.0), (warning, "W   Warnung", 140.0),
+    ]
+    for (on, name, w) in signals {
+        if on {
+            rect(c, x, 255.0, w, 36.0, accent, 6.0)
+            center(c, x + w / 2.0, 278.0, name, 14.0, INK, true)
+            x += w + 10.0
+        }
+    }
+    label(c, 44.0, 369.0, "Aktive Signale ausschalten, um die", 16.0, MUTED)
+    label(c, 44.0, 391.0, "Fahrzeuganzeige freizugeben.", 16.0, MUTED)
+    if pdc || reverse {
+        vehicle(c, pdc, reverse)
+    } else {
+        Cairo.to(c, 655.0, 133.0)
+        Cairo.line(c, 765.0, 319.0)
+        Cairo.line(c, 545.0, 319.0)
+        Cairo.close(c)
+        outline(c, accent, 12.0)
+        line(c, 655.0, 201.0, 655.0, 254.0, WHITE, 13.0)
+        disc(c, 655.0, 282.0, 8.0, WHITE)
+    }
+}

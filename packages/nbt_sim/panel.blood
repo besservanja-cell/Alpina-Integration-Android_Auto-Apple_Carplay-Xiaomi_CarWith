@@ -1,0 +1,103 @@
+namespace nbt_sim
+
+priv fn button(c: Canvas, x: f64, y: f64, name: str, key: str, lit: bool) needs { Cairo, std.mem.Arena } {
+    rect(c, x - 1.0, y, 80.0, 61.0, 0x060a10, 9.0)
+    shade(c, y, y + 57.0, if lit { 0x604631 } else { 0x2b3441 }, 0x151c26)
+    rounded(c, x, y, 78.0, 58.0, 8.0)
+    Cairo.fill(c)
+    rounded(c, x + 0.5, y + 0.5, 77.0, 57.0, 8.0)
+    outline(c, if lit { AMBER } else { 0x414a59 })
+    center(c, x + 39.0, y + 23.0, name, 12.0, if lit { AMBER } else { WHITE }, true)
+    center(c, x + 39.0, y + 44.0, key, 14.0, MUTED)
+}
+
+priv fn sensor(c: Canvas, x: f64, key: str, name: str, active: bool, hover: bool)
+    needs { Cairo, std.mem.Arena } {
+    let color: u32 = if active { AMBER } else if hover { WHITE } else { 0x384453 }
+    rect(c, x, 342.0, 112.0, 56.0, if active { 0x3c2c20 } else { 0x18212c }, 8.0)
+    rounded(c, x + 0.5, 342.5, 111.0, 55.0, 8.0)
+    outline(c, color)
+    rect(c, x + 10.0, 352.0, 20.0, 18.0, if active { AMBER } else { 0x334151 }, 4.0)
+    center(c, x + 20.0, 365.0, key, 12.0, if active { INK } else { WHITE }, true)
+    rect(c, x + 70.0, 354.0, 30.0, 15.0, if active { AMBER } else { 0x414d5e }, 7.5)
+    disc(c, x + (if active { 92.5 } else { 77.5 }), 361.5, 5.0, if active { INK } else { WHITE })
+    label(c, x + 11.0, 388.0, name, 13.0, if active { AMBER } else { WHITE }, true)
+}
+
+/// Turn the knurled bezel with the scroll wheel. The center and four distinct
+/// sectors are clickable, with the same hit geometry as the keyboard adapter.
+priv fn dial(c: Canvas, s: Sim, hot: Option<Command>) needs { Cairo, std.mem.Arena } {
+    Cairo.save(c)
+    Cairo.translate(c, KNOB_X.to_f64(), KNOB_Y.to_f64())
+    let shadow = Cairo.radial(0.0, 6.0, 80.0, 0.0, 6.0, 104.0)
+    stop(shadow, 0.0, 0x000000, 0.98)
+    stop(shadow, 1.0, 0x000000, 0.0)
+    gradient(c, shadow)
+    circle(c, 0.0, 6.0, 104.0)
+    Cairo.fill(c)
+    disc(c, 0.0, 0.0, 94.0, 0x050a10)
+    let rim = Cairo.linear(-40.0, -85.0, 40.0, 85.0)
+    stop(rim, 0.0, 0xd4dce5)
+    stop(rim, 0.18, 0x687586)
+    stop(rim, 0.4, 0x424b56)
+    stop(rim, 0.67, 0xa2abb8)
+    stop(rim, 0.84, 0x56606d)
+    stop(rim, 1.0, 0xb1bac3)
+    gradient(c, rim)
+    circle(c, 0.0, 0.0, 90.0)
+    Cairo.fill(c)
+    for i in 0..120 {
+        let a = i.to_f64() * PI / 60.0
+        let (x, y) = std.f64.sin_cos(a)
+        line(c, x * 82.0, y * 82.0, x * 89.0, y * 89.0, 0x09101b, 1.7, 0.78)
+    }
+    disc(c, 0.0, 0.0, 82.0, 0x05080e)
+    shade(c, -79.0, 79.0, 0x38404d, 0x141b25)
+    circle(c, 0.0, 0.0, 78.0)
+    Cairo.fill(c)
+    let a = s.focus.to_f64() * PI / 2.0 - PI / 2.0
+    Cairo.arc(c, 0.0, 0.0, 80.0, a - 0.20, a + 0.20)
+    outline(c, AMBER, 3.0)
+    let directions: Vec<Command> = [.Up, .Right, .Down, .Left]
+    for i in 0..4 {
+        let angle = i.to_f64() * PI / 2.0
+        let (x, y) = std.f64.sin_cos(angle)
+        let active = hot == .Some(directions[i])
+        chevron(c, x * 60.0, -y * 60.0, angle, if active { AMBER } else { 0xd3dae5 }, 7.0)
+    }
+    disc(c, 0.0, 0.0, 44.0, 0x090d13)
+    shade(c, -41.0, 41.0, 0x303b49, 0x18212c)
+    circle(c, 0.0, 0.0, 41.0)
+    Cairo.fill(c)
+    circle(c, 0.0, 0.0, 41.0)
+    outline(c, if hot == .Some(.Press) { AMBER } else { 0x5e6878 }, 1.2)
+    center(c, 0.0, 6.0, "OK", 17.0, if hot == .Some(.Press) { AMBER } else { WHITE }, true)
+    Cairo.restore(c)
+}
+
+priv fn panel(c: Canvas, s: Sim, controls: Controls, replay: bool) needs { Cairo, std.mem.Arena } {
+    shade(c, 60.0, 418.0, 0x18222f, 0x0e141e)
+    Cairo.rectangle(c, 880.0, 60.0, 400.0, 358.0)
+    Cairo.fill(c)
+    line(c, 880.5, 60.0, 880.5, 418.0, 0x35404e)
+    label(c, 903.0, 92.0, "iDrive 4", 17.0, WHITE, true)
+    label(c, 1092.0, 91.0, "J / K  oder Mausrad", 14.0, MUTED)
+    let hot: Option<Command> = if replay { .None } else { hit(s, controls.x, controls.y) }
+    if s.ms - s.last_ms < 180 { hot = s.last }
+    dial(c, s, hot)
+    button(c, 898.0, 141.0, "BACK", "⌫", hot == .Some(.Back))
+    button(c, 898.0, 211.0, "LANG", "B", hot == .Some(.BackLong))
+    button(c, 1184.0, 141.0, "MENU", "M", s.menu || hot == .Some(.Menu))
+    let link = link_action(s)
+    let (name, key): (str, str) = match link {
+        .Reset => ("RESET", "X"),
+        .BackLong => ("START", "B"),
+        _ => ("TRENNEN", "D"),
+    }
+    button(c, 1184.0, 211.0, name, key, hot == .Some(link))
+    label(c, 903.0, 327.0, "OEM-VORRANG", 11.5, MUTED, true)
+    line(c, 1016.0, 322.5, 1258.0, 322.5, 0x323e4e)
+    sensor(c, 902.0, "P", "PDC", s.session.pdc_active(), hot == .Some(.Pdc))
+    sensor(c, 1024.0, "R", "Rückwärts", s.session.reverse_active(), hot == .Some(.Reverse))
+    sensor(c, 1146.0, "W", "Warnung", s.session.warning_active(), hot == .Some(.Warning))
+}

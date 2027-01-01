@@ -1,0 +1,114 @@
+/// Logical pixel primitives shared by the instrument panel and the projection.
+namespace nbt_sim
+
+priv const PI: f64 = 3.141592653589793
+priv const WHITE: u32 = 0xf2f6fc
+priv const MUTED: u32 = 0xa5b2c4
+priv const AMBER: u32 = 0xffa049
+priv const MINT: u32 = 0x56e2c2
+priv const INK: u32 = 0x0b1018
+
+priv fn ink(c: Canvas, rgb: u32, alpha: f64 = 1.0) needs { Cairo } {
+    Cairo.color(c, (rgb >> 16).to_f64() / 255.0, ((rgb >> 8) & 255).to_f64() / 255.0,
+        (rgb & 255).to_f64() / 255.0, alpha)
+}
+
+priv fn stop(p: Pattern, at: f64, rgb: u32, alpha: f64 = 1.0) needs { Cairo } {
+    Cairo.stop(p, at, (rgb >> 16).to_f64() / 255.0, ((rgb >> 8) & 255).to_f64() / 255.0,
+        (rgb & 255).to_f64() / 255.0, alpha)
+}
+
+priv fn gradient(c: Canvas, p: Pattern) needs { Cairo } {
+    Cairo.source(c, p)
+    Cairo.destroy_pattern(p)
+}
+
+priv fn shade(c: Canvas, top: f64, bottom: f64, a: u32, b: u32) needs { Cairo } {
+    let p = Cairo.linear(0.0, top, 0.0, bottom)
+    stop(p, 0.0, a)
+    stop(p, 1.0, b)
+    gradient(c, p)
+}
+
+priv fn outline(c: Canvas, rgb: u32, weight: f64 = 1.0, alpha: f64 = 1.0) needs { Cairo } {
+    ink(c, rgb, alpha)
+    Cairo.line_width(c, weight)
+    Cairo.stroke(c)
+}
+
+priv fn line(c: Canvas, x: f64, y: f64, x2: f64, y2: f64, rgb: u32, weight: f64 = 1.0, alpha: f64 = 1.0)
+    needs { Cairo } {
+    Cairo.to(c, x, y)
+    Cairo.line(c, x2, y2)
+    outline(c, rgb, weight, alpha)
+}
+
+priv fn rounded(c: Canvas, x: f64, y: f64, w: f64, h: f64, r: f64) needs { Cairo } {
+    if r == 0.0 {
+        Cairo.rectangle(c, x, y, w, h)
+        return
+    }
+    Cairo.arc(c, x + w - r, y + r, r, -PI / 2.0, 0.0)
+    Cairo.arc(c, x + w - r, y + h - r, r, 0.0, PI / 2.0)
+    Cairo.arc(c, x + r, y + h - r, r, PI / 2.0, PI)
+    Cairo.arc(c, x + r, y + r, r, PI, 1.5 * PI)
+    Cairo.close(c)
+}
+
+priv fn rect(c: Canvas, x: f64, y: f64, w: f64, h: f64, rgb: u32, r: f64 = 0.0, alpha: f64 = 1.0)
+    needs { Cairo } {
+    rounded(c, x, y, w, h, r)
+    ink(c, rgb, alpha)
+    Cairo.fill(c)
+}
+
+priv fn circle(c: Canvas, x: f64, y: f64, r: f64) needs { Cairo } {
+    Cairo.arc(c, x, y, r, 0.0, 2.0 * PI)
+}
+
+priv fn disc(c: Canvas, x: f64, y: f64, r: f64, rgb: u32, alpha: f64 = 1.0) needs { Cairo } {
+    circle(c, x, y, r)
+    ink(c, rgb, alpha)
+    Cairo.fill(c)
+}
+
+priv fn poly(c: Canvas, points: Vec<(f64, f64)>, rgb: u32, alpha: f64 = 1.0) needs { Cairo } {
+    Cairo.new_path(c)
+    for (x, y) in points { Cairo.line(c, x, y) }
+    Cairo.close(c)
+    ink(c, rgb, alpha)
+    Cairo.fill(c)
+}
+
+priv fn label(c: Canvas, x: f64, baseline: f64, value: str, size: f64, rgb: u32,
+    bold: bool = false, centered: bool = false) needs { Cairo, std.mem.Arena } {
+    let text = std.ffi.CStr.from_str(value) ?? c"?"
+    Cairo.font(c, c"DejaVu Sans", 0, if bold { 1 } else { 0 })
+    Cairo.size(c, size)
+    let off: f64 = 0.0
+    if centered {
+        let bounds = Extents {}
+        Cairo.measure(c, text, mut bounds)
+        off = bounds.advance / 2.0
+    }
+    ink(c, rgb)
+    Cairo.to(c, x - off, baseline)
+    Cairo.text(c, text)
+    Cairo.new_path(c)
+}
+
+priv fn center(c: Canvas, x: f64, y: f64, value: str, size: f64, rgb: u32, bold: bool = false)
+    needs { Cairo, std.mem.Arena } {
+    label(c, x, y, value, size, rgb, bold, true)
+}
+
+priv fn chevron(c: Canvas, x: f64, y: f64, angle: f64, rgb: u32, size: f64 = 6.0) needs { Cairo } {
+    Cairo.save(c)
+    Cairo.translate(c, x, y)
+    Cairo.rotate(c, angle)
+    Cairo.to(c, -size, size / 4.0)
+    Cairo.line(c, 0.0, -size / 2.0)
+    Cairo.line(c, size, size / 4.0)
+    outline(c, rgb, 2.0)
+    Cairo.restore(c)
+}

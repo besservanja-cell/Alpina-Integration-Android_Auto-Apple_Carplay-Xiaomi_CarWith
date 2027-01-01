@@ -4,7 +4,8 @@ Projekt zur nativen Integration von **Xiaomi CarWith** (Priorität 1), **Android
 
 ## Status
 
-- **Phase:** Phase A, M0 und M1 auf dem Host geprüft. [Session und HAL](packages/core/README.md) sowie [iDrive-Bedienung](packages/idrive_hmi/README.md) sind in Blood umgesetzt. Als Nächstes folgt der Host-Simulator (M2).
+- **Phase A** ist bis M2 auf dem Linux-Host geprüft. Der [NBT-Simulator](packages/nbt_sim/README.md) nutzt die [Session und HAL](packages/core/README.md) sowie die [iDrive-Bedienung](packages/idrive_hmi/README.md). Nach der [Installation](docs/BLOOD_TOOLCHAIN.md) öffnet `blood run nbt_sim.main` das Fenster. `B` startet die simulierte Projektion, `H` zeigt die Bedienung.
+- Als Nächstes folgt M3a mit Baidu CarLife über USB/TCP für Xiaomi CarWith. Die Verbindung zu einem echten Telefon oder Fahrzeug ist noch offen.
 - **2-Phasen-Ansatz:**
   1. **Phase A (`packages/`):** Host-First-Entwicklung, Protokoll-Cores, Simulator (`nbt_sim`) und Read-Only-Deployer in **Blood** (`anomalyco/blood`).
   2. **Phase B (`targets/nbt_qnx65_x86/`):** Portierung der verifizierten Module auf **C/C++ für BMW NBT / QNX 6.5 x86**.

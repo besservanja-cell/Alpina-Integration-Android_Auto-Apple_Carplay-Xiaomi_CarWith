@@ -24,3 +24,7 @@ out/
 *.so
 *.a
 *.log
+
+# Default Blood entry-point outputs
+/nbt_sim
+/packages/nbt_sim/nbt_sim

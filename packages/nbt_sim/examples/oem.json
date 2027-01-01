@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "events": [
+    {"ms":1010,"event":"BackLong","state":"Discovering","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":false,"audio":false,"focus":0,"detail":false,"frames":0,"packets":0,"samples":0},
+    {"ms":2010,"event":"Found","state":"Handshaking","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":false,"audio":false,"focus":0,"detail":false,"frames":0,"packets":0,"samples":0},
+    {"ms":3010,"event":"Ready","state":"Streaming","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":true,"audio":true,"focus":0,"detail":false,"frames":0,"packets":0,"samples":0},
+    {"ms":5623,"event":"TurnRight","state":"Streaming","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":true,"audio":true,"focus":1,"detail":false,"frames":156,"packets":312,"samples":249600},
+    {"ms":6370,"event":"Press","state":"Streaming","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":true,"audio":true,"focus":1,"detail":true,"frames":201,"packets":402,"samples":321600},
+    {"ms":7463,"event":"Back","state":"Streaming","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":true,"audio":true,"focus":1,"detail":false,"frames":267,"packets":534,"samples":427200},
+    {"ms":8020,"event":"Menu","state":"Backgrounded","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":true,"video":false,"audio":false,"focus":1,"detail":false,"frames":300,"packets":600,"samples":480000},
+    {"ms":9251,"event":"BackLong","state":"Streaming","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":true,"audio":true,"focus":1,"detail":false,"frames":300,"packets":600,"samples":480000},
+    {"ms":9958,"event":"TurnLeft","state":"Streaming","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":true,"audio":true,"focus":0,"detail":false,"frames":342,"packets":684,"samples":547200},
+    {"ms":10560,"event":"Pdc","state":"Backgrounded","protocol":"Xiaomi CarWith","transport":"USB","pdc":true,"reverse":false,"warning":false,"menu":false,"video":false,"audio":false,"focus":0,"detail":false,"frames":378,"packets":756,"samples":604800},
+    {"ms":11444,"event":"Reverse","state":"Backgrounded","protocol":"Xiaomi CarWith","transport":"USB","pdc":true,"reverse":true,"warning":false,"menu":false,"video":false,"audio":false,"focus":0,"detail":false,"frames":378,"packets":756,"samples":604800},
+    {"ms":12254,"event":"Pdc","state":"Backgrounded","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":true,"warning":false,"menu":false,"video":false,"audio":false,"focus":0,"detail":false,"frames":378,"packets":756,"samples":604800},
+    {"ms":12952,"event":"Warning","state":"Backgrounded","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":true,"warning":true,"menu":false,"video":false,"audio":false,"focus":0,"detail":false,"frames":378,"packets":756,"samples":604800},
+    {"ms":13932,"event":"Reverse","state":"Backgrounded","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":true,"menu":false,"video":false,"audio":false,"focus":0,"detail":false,"frames":378,"packets":756,"samples":604800},
+    {"ms":14671,"event":"Warning","state":"Backgrounded","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":false,"audio":false,"focus":0,"detail":false,"frames":378,"packets":756,"samples":604800},
+    {"ms":15898,"event":"BackLong","state":"Streaming","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":true,"audio":true,"focus":0,"detail":false,"frames":378,"packets":756,"samples":604800},
+    {"ms":17344,"event":"Disconnect","state":"Disconnected","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":false,"audio":false,"focus":0,"detail":false,"frames":464,"packets":928,"samples":742400},
+    {"ms":18873,"event":"Reset","state":"Idle","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":false,"audio":false,"focus":0,"detail":false,"frames":464,"packets":928,"samples":742400},
+    {"ms":19665,"event":"End","state":"Idle","protocol":"Xiaomi CarWith","transport":"USB","pdc":false,"reverse":false,"warning":false,"menu":false,"video":false,"audio":false,"focus":0,"detail":false,"frames":464,"packets":928,"samples":742400}
+  ]
+}

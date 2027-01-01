@@ -1,0 +1,160 @@
+namespace nbt_sim
+
+test "record and replay the complete session with MENU and overlapping holds" {
+    let live = Run { mode: .Record }
+    assert live.sim.session.state() == .Idle
+    live.input(0, [.AndroidAuto, .Transport, .BackLong])?
+    assert live.sim.session.state() == .Discovering
+    live.advance(1000)?
+    assert live.sim.session.state() == .Handshaking
+    live.advance(2000)?
+    assert live.sim.session.state() == .Streaming
+    live.input(2500, [.TurnRight, .Press])?
+    assert live.sim.focus == 1 && live.sim.detail
+    live.input(3000, [.Pdc])?
+    assert live.sim.session.state() == .Backgrounded
+    assert live.sim.output.screen == .Oem && live.sim.output.audio == .Oem
+    assert live.sim.output.frames == 60 && live.sim.output.packets == 120
+    assert live.sim.output.samples == 96000
+    live.input(3050, [.Reverse, .Warning])?
+    live.input(3100, [.Pdc, .Reverse])?
+    live.input(3150, [.BackLong])?
+    assert live.sim.session.warning_active()
+    assert live.sim.session.state() == .Backgrounded
+    live.input(3200, [.Warning])?
+    live.input(3500, [.BackLong])?
+    assert live.sim.session.state() == .Streaming
+    live.input(4000, [.Menu])?
+    assert live.sim.menu && live.sim.session.state() == .Backgrounded
+    live.input(4300, [.BackLong])?
+    live.input(4800, [.Disconnect])?
+    assert live.sim.session.state() == .Disconnected
+    live.input(5000, [.Reset])?
+    live.finish(5400)?
+    assert live.sim.session.state() == .Idle
+    assert live.sim.output.frames == 120 && live.sim.output.samples == 192000
+
+    provide { std.sys.MemFs } {
+        live.tape.save("/test.json")?
+        let replay = Run.replay(Tape.load("/test.json")?)?
+        replay.advance(3000)?
+        assert replay.sim.session.pdc_active() && replay.sim.session.state() == .Backgrounded
+        replay.advance(4000)?
+        assert replay.sim.menu && replay.sim.output.screen == .Oem
+        replay.advance(9000)?
+        assert replay.finished() && replay.sim == live.sim
+        assert std.json.encode(replay.tape) == std.sys.Fs.read_text("/test.json")?
+    }
+}
+
+test "OEM edges win the handshake deadline and cancel concurrent controller requests" {
+    let overrides: Vec<Command> = [.Menu, .Pdc, .Reverse, .Warning]
+    for event in overrides {
+        let recording = Run { mode: .Record }
+        recording.input(0, [.BackLong])?
+        recording.input(2000, [.Press, .BackLong, event, .TurnLeft])?
+        assert recording.tape.events[2].event == event
+        assert recording.tape.events[3].event == .Ready
+        for entry in recording.tape.events {
+            assert !entry.video && !entry.audio
+        }
+        assert recording.sim.session.state() == .Backgrounded
+        if event != .Menu {
+            recording.input(2100, [.BackLong, event])?
+            assert !recording.sim.session.blocked()
+        }
+        recording.advance(3000)?
+        assert recording.sim.focus == 0 && !recording.sim.detail
+        assert recording.sim.output.frames == 0 && recording.sim.output.packets == 0
+        recording.input(3200, [.BackLong])?
+        recording.finish(4200)?
+        assert recording.sim.fps() == 60
+        let replay = Run.replay(recording.tape)?
+        replay.advance(4200)?
+        assert replay.sim == recording.sim && replay.finished()
+    }
+}
+
+test "media time and replay do not depend on the rendering cadence" {
+    let run = Run { mode: .Record }
+    run.input(3, [.CarPlay, .Transport, .BackLong])?
+    run.input(2151, [.Down, .Press, .Back, .Left])?
+    run.input(2314, [.Reverse])?
+    run.input(2331, [.Reverse])?
+    run.input(2432, [.BackLong])?
+    run.finish(3449)?
+    assert run.sim.output.frames == 18 + 61
+    assert run.sim.output.packets == 2 * run.sim.output.frames
+    assert run.sim.output.samples == 1600 * run.sim.output.frames
+    let replay = Run.replay(run.tape)?
+    for i in 0..301 {
+        replay.advance(i * 13)?
+    }
+    assert replay.finished() && replay.sim == run.sim
+    replay.input(4000, [.Menu, .Disconnect])?
+    assert replay.sim == run.sim
+}
+
+test "reject mismatched checkpoints and early or missing link events" {
+    let run = Run { mode: .Record }
+    run.input(0, [.BackLong])?
+    run.input(2600, [.Menu])?
+    run.finish(3100)?
+    let invalid = Run.replay(run.tape.clone())?
+    invalid.tape.events[3].video = true
+    assert try {
+        invalid.advance(3100)?
+        false
+    } catch { LogError.Mismatch(i) => i == 3, err => fail err }
+    let early = Run.replay(run.tape.clone())?
+    early.tape.events[1].ms = 999
+    assert try {
+        early.advance(3100)?
+        false
+    } catch { LogError.InvalidLink(i) => i == 1, err => fail err }
+    let missing = Run.replay(run.tape.clone())?
+    missing.tape.events[2].event = .Back
+    assert try {
+        missing.advance(3100)?
+        false
+    } catch { LogError.InvalidLink(i) => i == 2, err => fail err }
+}
+
+test "reject bad versions, invalid times, truncated logs and existing output files" {
+    let run = Run { mode: .Record }
+    assert (try Run.replay(run.tape.clone())).is_err()
+    run.input(20, [.Transport])?
+    assert (try Run.replay(run.tape.clone())).is_err()
+    run.finish(21)?
+    let tape = run.tape
+    tape.version += 1
+    assert (try Run.replay(tape.clone())).err() == .Some(.Version)
+    tape = run.tape
+    tape.events[1].ms = 10
+    assert (try Run.replay(tape.clone())).err() == .Some(.InvalidTime(1))
+    tape.events[1].ms = MAX_MS + 1
+    assert (try Run.replay(tape.clone())).err() == .Some(.InvalidTime(1))
+    tape = run.tape
+    tape.events[0].event = .End
+    assert (try Run.replay(tape.clone())).err() == .Some(.Incomplete)
+    provide { std.sys.MemFs } {
+        run.tape.save("/taken")?
+        assert (try tape.save("/taken")).is_err()
+        assert std.sys.Fs.read_text("/taken")? == std.json.encode(run.tape)
+        std.sys.write_text("/bad", "not JSON")?
+        let invalid: Option<Tape> = try Tape.load("/bad")
+        assert invalid.is_none()
+    }
+}
+
+test "recording limit reserves an intact final checkpoint" {
+    let run = Run { mode: .Record }
+    run.input(25, [.BackLong])?
+    assert run.recording_full(MAX_MS + 1, 0)
+    assert run.recording_full(2100, MAX_EVENTS - 3)
+    assert !run.recording_full(2100, MAX_EVENTS - 4)
+    run.finish(25)?
+    let replay = Run.replay(run.tape)?
+    replay.advance(MAX_MS)?
+    assert replay.finished() && replay.sim == run.sim
+}

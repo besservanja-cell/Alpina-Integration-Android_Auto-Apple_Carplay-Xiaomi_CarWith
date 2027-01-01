@@ -1,0 +1,107 @@
+namespace nbt_sim
+
+priv fn sdl_error() -> u8 needs { std.sys.Stdio, Sdl } {
+    error(Sdl.error().to_str() ?? "SDL-Fehler")
+}
+
+/// Pump input at the same rate in every state. Static screens only need new
+/// pixels for key highlights, the next second, an event or a replay step.
+priv fn next_paint(run: Run, now: u64) -> u64 {
+    if run.finished() { return 0xffffffffffffffff }
+    match run.sim.session.state() {
+        .Discovering | .Handshaking | .Streaming => now,
+        _ => {
+            let second = now + 1000 - now % 1000
+            let fade = run.sim.last_ms + 180
+            if now < fade && fade < second { fade } else { second }
+        },
+    }
+}
+
+priv fn desktop(mut run: Run) -> u8 needs { Sdl, Cairo, Fonts, std.sys.Stdio, std.sys.Clock }
+    fails { core.ConnectionError, LogError } {
+    // Own font discovery for this process until after all canvases are gone.
+    if Fonts.init() == 0 { return error("Fontconfig konnte nicht gestartet werden.") }
+    defer Fonts.finish()
+    // Only at process shutdown, after SDL and every Cairo object have been released.
+    defer Cairo.release_caches()
+    // The renderer is software-only. Avoid probing OpenGL for the window surface.
+    let _ = Sdl.hint(c"SDL_FRAMEBUFFER_ACCELERATION", c"0")
+    // SDL_INIT_VIDEO, SDL_WINDOWPOS_CENTERED and SDL_WINDOW_RESIZABLE.
+    if Sdl.init(0x20) != 0 { return sdl_error() }
+    defer Sdl.quit()
+    let center: i32 = 0x2fff0000
+    let .Some(win) = Sdl.window(c"ALPINA B3  |  NBT Simulator", center, center, WIDTH, HEIGHT, 0x20)
+        else { return sdl_error() }
+    defer Sdl.destroy_window(win)
+    Sdl.minimum_size(win, WIDTH / 2, HEIGHT / 2)
+    let .Some(renderer) = Sdl.renderer(win, -1, 1) else { return sdl_error() }
+    defer Sdl.destroy_renderer(renderer)
+    if Sdl.logical_size(renderer, WIDTH, HEIGHT) != 0 { return sdl_error() }
+    // SDL_PIXELFORMAT_ARGB8888 matches the native-endian Cairo ARGB32 buffer.
+    let .Some(texture) = Sdl.texture(renderer, 0x16362004, 1, WIDTH, HEIGHT) else { return sdl_error() }
+    defer Sdl.destroy_texture(texture)
+    if Sdl.scale_mode(texture, 1) != 0 { return sdl_error() }
+    let surface = Cairo.image(0, WIDTH, HEIGHT)
+    defer Cairo.destroy_surface(surface)
+    let canvas = Cairo.create(surface)
+    defer Cairo.destroy(canvas)
+    let scene = Cairo.image(0, 880, 418)
+    defer Cairo.destroy_surface(scene)
+    let background = Cairo.create(scene)
+    defer Cairo.destroy(background)
+    landscape(background)
+    if Cairo.status(background) != 0 { return error("Hintergrund konnte nicht gezeichnet werden.") }
+    Cairo.line_cap(canvas, 1)
+    Cairo.line_join(canvas, 1)
+    let clock = std.time.Timer.start()
+    let controls = Controls {}
+    let pending: Vec<Command> = []
+    let event = RawEvent {}
+    let repaint_at: u64 = 0
+    loop {
+        let start = clock.elapsed_ns()
+        let now = start / 1000000
+        let previous = run.index
+        let dirty = now >= repaint_at
+        pending.clear()
+        while Sdl.poll(mut event) != 0 {
+            dirty = true
+            controls.accept(run.sim, event, now, mut pending)
+        }
+        controls.hold(now, mut pending)
+        if run.recording_full(now, pending.len()) {
+            std.sys.Stdio.eprintln("Aufnahmelimit erreicht. Die bisherige Sitzung wird gespeichert.")
+            let last = run.sim.ms
+            run.finish(last)?
+            break
+        }
+        if run.mode == .Replay {
+            run.advance(now)?
+            if previous != run.index && (run.sim.session.blocked() || run.sim.menu) {
+                controls.help = false
+            }
+        } else {
+            run.input(now, pending)?
+        }
+        if controls.quit {
+            run.finish(now)?
+            break
+        }
+        if dirty || previous != run.index || !pending.is_empty() {
+            provide { std.mem.Arena } { draw(canvas, scene, run, controls) }
+            if Cairo.status(canvas) != 0 { return error("Cairo konnte das Bild nicht zeichnen.") }
+            Cairo.flush(surface)
+            if Sdl.update(texture, .None, Cairo.data(surface), Cairo.stride(surface)) != 0
+                || Sdl.clear(renderer) != 0 || Sdl.copy(renderer, texture, .None, .None) != 0 {
+                return sdl_error()
+            }
+            Sdl.present(renderer)
+            repaint_at = next_paint(run, now)
+        }
+        let spent = clock.elapsed_ns() - start
+        let budget: u64 = 1000000000 / FPS
+        if spent < budget { std.time.sleep(std.time.nanos(budget - spent)) }
+    }
+    0
+}

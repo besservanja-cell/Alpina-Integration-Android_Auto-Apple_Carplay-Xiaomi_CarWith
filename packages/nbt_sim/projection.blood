@@ -1,0 +1,77 @@
+/// Synthetic projection with no device connection. The menu consumes only
+/// keys delivered by idrive_hmi, never raw desktop input.
+namespace nbt_sim
+
+priv fn icon(c: Canvas, x: f64, y: f64, item: u64, color: u32) needs { Cairo } {
+    Cairo.save(c)
+    Cairo.translate(c, x, y)
+    match item {
+        0 => poly(c, [(-10.0, 0.0), (10.0, -10.0), (0.0, 10.0), (-2.0, 2.0)], color),
+        1 => {
+            for i in 0..5 {
+                let a = i.to_f64() * 4.5 - 9.0
+                let b: f64 = if i == 1 { 9.0 } else if i == 3 { 6.0 } else { 3.0 }
+                line(c, a, -b, a, b, color, 2.6)
+            }
+        },
+        2 => {
+            rounded(c, -6.0, -10.0, 12.0, 20.0, 2.5)
+            outline(c, color, 2.0)
+            line(c, -1.5, 6.5, 1.5, 6.5, color, 1.5)
+        },
+        _ => {
+            circle(c, 0.0, 0.0, 10.0)
+            outline(c, color, 2.0)
+            disc(c, 0.0, -4.5, 1.5, color)
+            line(c, 0.0, 0.0, 0.0, 5.0, color, 2.7)
+        },
+    }
+    Cairo.restore(c)
+}
+
+priv fn projection(c: Canvas, s: Sim) needs { Cairo, std.mem.Arena } {
+    let names: Vec<str> = ["Navigation", "Medien", "Telefon", "Verbindung"]
+    let distance = 900 - (s.output.frames / FPS * 10) % 900
+    let titles: Vec<str> = ["Alpenpass", "PCM · Stumm", "Testgerät", s.protocol()]
+    let hints: Vec<str> = ["In $distance m rechts abbiegen", "48 kHz · Stereo", "Keine Anrufe", s.transport()]
+    label(c, 44.0, 110.0, if s.detail { "DETAIL    /    ${names[s.focus]}" } else { "PROJEKTION    /    TESTMENÜ" }, 14.0, MINT, true)
+    if s.detail {
+        label(c, 42.0, 210.0, titles[s.focus], 40.0, WHITE, true)
+        label(c, 44.0, 249.0, hints[s.focus], 22.0, 0xc9d3e1)
+        let info: str = match s.focus {
+            0 => "Simulierte Fahrt · 36 km/h",
+            1 => "${s.output.samples} PCM-Samples verworfen",
+            2 => "Telefonie im Simulator deaktiviert",
+            _ => "Virtuelle Verbindung · 1280 × 480",
+        }
+        label(c, 44.0, 283.0, info, 16.0, MUTED)
+        label(c, 44.0, 388.0, "⌫   Zurück zum Menü", 16.0, MUTED)
+        return
+    }
+    for i in 0..names.len() {
+        let y = 131.0 + i.to_f64() * 56.0
+        let selected = s.focus == i
+        let color: u32 = if selected { INK } else { WHITE }
+        if selected { rect(c, 36.0, y, 310.0, 50.0, AMBER, 9.0) }
+        icon(c, 67.0, y + 25.0, i, color)
+        label(c, 96.0, y + 32.0, names[i], 19.0, color, selected)
+        if selected { chevron(c, 321.0, y + 25.0, PI / 2.0, color) }
+    }
+    label(c, 44.0, 388.0, "OK   Öffnen      ·      M   BMW iDrive", 15.0, MUTED)
+    rect(c, 535.0, 316.0, 316.0, 76.0, 0x09111e, 12.0, 0.91)
+    rounded(c, 535.5, 316.5, 315.0, 75.0, 12.0)
+    outline(c, 0x52637a, 1.0, 0.8)
+    disc(c, 578.0, 354.0, 24.0, MINT, 0.14)
+    if s.focus == 0 {
+        Cairo.to(c, 571.0, 366.0)
+        Cairo.line(c, 571.0, 353.0)
+        Cairo.curve(c, 571.0, 348.0, 573.0, 347.0, 578.0, 347.0)
+        Cairo.line(c, 587.0, 347.0)
+        outline(c, MINT, 3.5)
+        chevron(c, 585.0, 347.0, PI / 2.0, MINT, 6.0)
+    } else {
+        icon(c, 578.0, 354.0, s.focus, MINT)
+    }
+    label(c, 618.0, 348.0, titles[s.focus], 18.0, WHITE, true)
+    label(c, 618.0, 373.0, hints[s.focus], 15.0, MUTED)
+}

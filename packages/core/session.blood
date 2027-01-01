@@ -29,6 +29,10 @@ pub fn Session.protocol(s: Session) -> ProtocolId { s.protocol_id }
 pub fn Session.transport(s: Session) -> TransportKind { s.link }
 pub fn Session.state(s: Session) -> SessionState { s.phase }
 pub fn Session.error(s: Session) -> Option<ConnectionError> { s.failure }
+/// Read vehicle signals individually without duplicating the latches in a host.
+pub fn Session.pdc_active(s: Session) -> bool { s.pdc }
+pub fn Session.reverse_active(s: Session) -> bool { s.reverse }
+pub fn Session.warning_active(s: Session) -> bool { s.warning }
 pub fn Session.blocked(s: Session) -> bool { s.pdc || s.reverse || s.warning }
 
 priv fn Session.finish(mut s: Session, reason: Option<ConnectionError>) {

@@ -1,6 +1,0 @@
-namespace nbt_sim
-
-test "nbt_sim harness" {
-    let value: u8 = 1
-    assert value + 1 == 2
-}

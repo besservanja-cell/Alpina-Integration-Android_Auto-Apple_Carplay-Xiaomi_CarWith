@@ -1,0 +1,75 @@
+namespace nbt_sim
+
+@derive(cli.Command)
+@cli.Command(name: "nbt_sim", about: "NBT-Hostsimulation 1280 × 480. B verbindet, H zeigt die Tasten, Esc beendet.")
+priv struct Options {
+    @cli.Command(help: "Sitzung beim Beenden in einer neuen JSON-Datei speichern")
+    priv record: Option<str>
+    @cli.Command(help: "Aufgezeichnete Sitzung abspielen und alle Prüfpunkte vergleichen")
+    priv replay: Option<str>
+    @cli.Command(help: "Replay ohne Fenster und Wartezeit prüfen")
+    priv headless: bool
+}
+
+priv fn error(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("nbt_sim: $message")
+    1
+}
+
+priv fn start(opts: Options) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, Sdl, Cairo, Fonts }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, LogError, core.ConnectionError } {
+    let run = Run { mode: .Live }
+    if opts.record is .Some(path) {
+        if opts.replay.is_some() { return error("Nur eine der Optionen --record und --replay verwenden.") }
+        if std.sys.Fs.exists(path)? { return error("Datei existiert bereits: $path") }
+        run.mode = .Record
+    }
+    if opts.replay is .Some(path) {
+        run = Run.replay(Tape.load(path)?)?
+    }
+    if opts.headless {
+        if run.mode != .Replay { return error("--headless erfordert --replay DATEI.") }
+        run.advance(MAX_MS)?
+        for row in run.tape.events {
+            let flags = ""
+            if row.menu { flags.push(" MENU") }
+            if row.pdc { flags.push(" PDC") }
+            if row.reverse { flags.push(" Reverse") }
+            if row.warning { flags.push(" Warning") }
+            let event = std.text.show(row.event)
+            let source = "${row.protocol} / ${row.transport}"
+            std.sys.Stdio.write_out("${row.ms} ms  $event  ${row.state}$flags  $source  frames=${row.frames} packets=${row.packets}\n")?
+        }
+        std.sys.Stdio.write_out("Replay OK (${run.index} Ereignisse)\n")?
+        return 0
+    }
+    if std.sys.Env.var("DISPLAY").is_none() && std.sys.Env.var("WAYLAND_DISPLAY").is_none()
+        && std.sys.Env.var("SDL_VIDEODRIVER").is_none() {
+        return error("Kein Desktop verfügbar. Ein Replay lässt sich mit --headless prüfen.")
+    }
+    let status = desktop(mut run)?
+    if status != 0 { return status }
+    if opts.record is .Some(path) {
+        run.tape.save(path)?
+        std.sys.Stdio.write_out("Aufnahme gespeichert: $path\n")?
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Sdl, Cairo, Fonts } {
+        let opts = cli.parse<Options>(std.os.args()) catch { usage => return cli.report(move usage) }
+        start(opts) catch {
+            std.Malformed { .. } => error("Replay enthält ungültiges UTF-8."),
+            std.json.Bad { .. } => error("Ungültiges Replay-JSON."),
+            std.sys.IoError { kind, path } => error(std.text.show(std.sys.IoError { kind, path })),
+            LogError.Version => error("Unbekannte Replay-Version."),
+            LogError.TooLarge => error("Aufnahme zu lang."),
+            LogError.Incomplete => error("Fehlender oder vorzeitiger Abschluss des Replays."),
+            LogError.InvalidTime(i) => error("Ungültiger Zeitpunkt bei Ereignis ${i + 1}."),
+            LogError.InvalidLink(i) => error("Ungültige Verbindungsfolge bei Ereignis ${i + 1}."),
+            LogError.Mismatch(i) => error("Replay weicht bei Ereignis ${i + 1} vom Prüfpunkt ab."),
+            e => error(std.text.show(e)),
+        }
+    }
+}

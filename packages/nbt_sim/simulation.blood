@@ -1,0 +1,212 @@
+namespace nbt_sim
+
+priv const WIDTH: i32 = 1280
+priv const HEIGHT: i32 = 480
+priv const FPS: u64 = 60
+priv const STEP_MS: u64 = 1000
+
+/// Device-independent replay vocabulary. Only the virtual link emits Found and Ready.
+@derive(Copy, Eq, std.Json, Show)
+priv enum Command {
+    CarWith, AndroidAuto, CarPlay, Transport,
+    BackLong, Found, Ready, Disconnect, Timeout, Reset,
+    TurnLeft, TurnRight, Press, Up, Right, Down, Left, Back,
+    Menu, Pdc, Reverse, Warning, End,
+}
+
+@derive(Copy, Eq)
+priv struct Outputs {
+    priv screen: core.Source = .Oem
+    priv audio: core.Source = .Oem
+    priv since_ms: u64 = 0
+    priv since_frames: u64 = 0
+    priv frames: u64 = 0
+    priv packets: u64 = 0
+    priv samples: u64 = 0
+}
+
+priv service Snapshot {
+    fn read() -> Outputs
+}
+
+/// The display consumes frame markers. The silent audio sink counts interleaved
+/// PCM samples and discards them. Neither opens a physical media device.
+priv layer HostBoard(at: u64, initial: Outputs): core.Display, core.AudioOut, core.Log, core.Clock, Snapshot {
+    let output: std.cell.Cell<Outputs> = std.cell.Cell.new(initial)
+    fn read() -> Outputs { output.get() }
+    fn monotonic_ms() -> u64 { at }
+    fn transition(at_ms: u64, _from: core.SessionState, _to: core.SessionState, _event: core.SessionEvent) {
+        let o = output.get()
+        o.since_ms = at_ms
+        o.since_frames = o.frames
+        output.set(o)
+    }
+    fn select(source: core.Source) {
+        let o = output.get()
+        o.screen = source
+        output.set(o)
+    }
+    fn route(source: core.Source) {
+        let o = output.get()
+        o.audio = source
+        output.set(o)
+    }
+    fn present(_frame: core.VideoFrame) {
+        let o = output.get()
+        o.frames += 1
+        o.packets += 1
+        output.set(o)
+    }
+    fn play(pcm: core.AudioPcm) {
+        let o = output.get()
+        o.samples += pcm.samples.len()
+        o.packets += 1
+        output.set(o)
+    }
+}
+
+@derive(Eq)
+priv struct Sim {
+    priv session: core.Session = core.Session.new(.XiaomiCarWith, .Usb)
+    priv output: Outputs = Outputs {}
+    priv ms: u64 = 0
+    priv focus: u64 = 0
+    priv detail: bool = false
+    priv menu: bool = false
+    priv last: Option<Command> = .None
+    priv last_ms: u64 = 0
+}
+
+pub fn Sim.phase(s: Sim) -> str {
+    match s.session.state() {
+        .Idle => "Idle",
+        .Discovering => "Discovering",
+        .Handshaking => "Handshaking",
+        .Streaming => "Streaming",
+        .Backgrounded => "Backgrounded",
+        .Disconnected => "Disconnected",
+    }
+}
+
+pub fn Sim.protocol(s: Sim) -> str {
+    match s.session.protocol() {
+        .XiaomiCarWith => "Xiaomi CarWith",
+        .AndroidAuto => "Android Auto",
+        .AppleCarPlay => "Apple CarPlay",
+    }
+}
+
+pub fn Sim.transport(s: Sim) -> str {
+    if s.session.transport() == .Usb { "USB" } else { "BT → Wi-Fi" }
+}
+
+pub fn Sim.configurable(s: Sim) -> bool {
+    s.session.state() == .Idle && !s.session.blocked()
+}
+
+/// Mean delivery rate for the current uninterrupted projection.
+pub fn Sim.fps(s: Sim) -> u64 {
+    let duration = s.ms - s.output.since_ms
+    if s.output.screen == .Oem || duration == 0 { return 0 }
+    ((s.output.frames - s.output.since_frames) * 1000 + duration / 2) / duration
+}
+
+/// Media time is a rational frame number, independent of render cadence or replay speed.
+priv fn advance_media(mut s: Sim, to: u64) fails { core.ConnectionError } {
+    if s.session.state() == .Streaming {
+        let first = (s.ms - s.output.since_ms) * FPS / 1000
+        let end = (to - s.output.since_ms) * FPS / 1000
+        if end > first {
+            let frame = core.VideoFrame { timestamp_us: 0, width: 1280, height: 480, data: [] }
+            let pcm = core.AudioPcm {
+                timestamp_us: 0, sample_rate_hz: 48000, channels: 2,
+                samples: Vec.filled(2 * 48000 / FPS, 0),
+            }
+            provide { HostBoard(to, s.output) } {
+                for i in first..end {
+                    frame.timestamp_us = s.output.since_ms * 1000 + i * 1000000 / FPS
+                    pcm.timestamp_us = frame.timestamp_us
+                    s.session.present(frame)?
+                    s.session.play(pcm)?
+                }
+                s.output = Snapshot.read()
+            }
+        }
+    }
+    s.ms = to
+}
+
+priv fn Sim.key(mut s: Sim, key: idrive_hmi.Key) {
+    match key {
+        .PreviousFocus | .Left | .Up => s.focus = (s.focus + 3) % 4,
+        .NextFocus | .Right | .Down => s.focus = (s.focus + 1) % 4,
+        .Select => s.detail = true,
+        .Back => s.detail = false,
+        .Media | .Telephone | .Navigation | .PreviousTrack | .NextTrack | .Voice => {},
+    }
+}
+
+priv fn controller(session: core.Session, cmd: Command) -> Option<core.InputEvent> {
+    match cmd {
+        .Pdc => .Some(.Pdc(!session.pdc_active())),
+        .Reverse => .Some(.Reverse(!session.reverse_active())),
+        .Warning => .Some(.Warning(!session.warning_active())),
+        .Menu => .Some(.Menu),
+        .BackLong => .Some(.BackLong),
+        .Back => .Some(.BackShort),
+        .Press => .Some(.Press),
+        .TurnLeft => .Some(.TurnLeft),
+        .TurnRight => .Some(.TurnRight),
+        .Up => .Some(.TiltUp),
+        .Down => .Some(.TiltDown),
+        .Left => .Some(.TiltLeft),
+        .Right => .Some(.TiltRight),
+        _ => .None,
+    }
+}
+
+/// The core owns the phase and all sensor latches. MENU only needs an indicator
+/// for the overlay. Selecting a different link can never clear an engaged hold.
+priv fn execute(mut s: Sim, cmd: Command) {
+    if cmd == .End { return }
+    s.last = .Some(cmd)
+    s.last_ms = s.ms
+    provide { HostBoard(s.ms, s.output) } {
+        if controller(s.session, cmd) is .Some(input) {
+            let mode: idrive_hmi.Navigation = if s.session.protocol() == .XiaomiCarWith { .Dpad } else { .Rotary }
+            if idrive_hmi.handle(mut s.session, input, mode) is .Some(key) {
+                s.key(key)
+            }
+            if cmd == .Menu { s.menu = true }
+            if cmd == .BackLong && !s.session.blocked() { s.menu = false }
+        } else {
+            match cmd {
+                .Found => s.session.dispatch(.Discovered),
+                .Ready => s.session.dispatch(.HandshakeComplete),
+                .Disconnect => s.session.dispatch(.Disconnect),
+                .Timeout => s.session.dispatch(.Failed(.Timeout)),
+                .Reset => s.session.dispatch(.Reset),
+                .CarWith | .AndroidAuto | .CarPlay | .Transport => {
+                    if s.configurable() {
+                        let protocol: core.ProtocolId = match cmd {
+                            .CarWith => .XiaomiCarWith,
+                            .AndroidAuto => .AndroidAuto,
+                            .CarPlay => .AppleCarPlay,
+                            _ => s.session.protocol(),
+                        }
+                        let link = s.session.transport()
+                        if cmd == .Transport { link = if link == .Usb { .BluetoothWifi } else { .Usb } }
+                        s.session = core.Session.new(protocol, link)
+                    }
+                },
+                _ => {},
+            }
+        }
+        s.output = Snapshot.read()
+    }
+    if s.session.state() == .Idle || s.session.state() == .Disconnected {
+        s.menu = false
+        s.focus = 0
+        s.detail = false
+    }
+}

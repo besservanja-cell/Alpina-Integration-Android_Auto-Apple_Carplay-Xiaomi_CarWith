@@ -1,0 +1,182 @@
+namespace nbt_sim
+
+priv const KNOB_X: i32 = 1080
+priv const KNOB_Y: i32 = 205
+priv const HOLD_MS: u64 = 550
+
+@derive(Copy)
+priv struct Controls {
+    priv quit: bool = false
+    priv help: bool = false
+    priv display_only: bool = false
+    priv x: i32 = -1
+    priv y: i32 = -1
+    priv back_down: Option<u64> = .None
+}
+
+/// Key symbols from SDL_keycode.h. Avoid repeats on toggles and OEM buttons.
+priv fn keyboard(key: i32, repeated: bool) -> Option<Command> {
+    match key {
+        'j' => .Some(.TurnLeft),
+        'k' => .Some(.TurnRight),
+        0x40000050 => .Some(.Left),
+        0x4000004f => .Some(.Right),
+        0x40000052 => .Some(.Up),
+        0x40000051 => .Some(.Down),
+        _ if repeated => .None,
+        13 | 0x40000058 => .Some(.Press),
+        'b' => .Some(.BackLong),
+        'm' => .Some(.Menu),
+        'p' => .Some(.Pdc),
+        'r' => .Some(.Reverse),
+        'w' => .Some(.Warning),
+        'd' => .Some(.Disconnect),
+        'x' => .Some(.Reset),
+        'f' => .Some(.Timeout),
+        '1' => .Some(.CarWith),
+        '2' => .Some(.AndroidAuto),
+        '3' => .Some(.CarPlay),
+        't' => .Some(.Transport),
+        _ => .None,
+    }
+}
+
+priv fn primary(s: Sim) -> Command {
+    match s.session.state() {
+        .Idle | .Backgrounded => .BackLong,
+        .Disconnected => .Reset,
+        _ => .Disconnect,
+    }
+}
+
+priv fn link_action(s: Sim) -> Command {
+    if s.session.state() == .Backgrounded { .Disconnect } else { primary(s) }
+}
+
+/// SDL scales mouse coordinates to the same logical pixels used by the canvas.
+priv fn hit(s: Sim, x: i32, y: i32) -> Option<Command> {
+    if x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT { return .None }
+    if y < 60 && s.configurable() {
+        if x >= 490 && x < 693 {
+            return match s.session.protocol() {
+                .XiaomiCarWith => .Some(.AndroidAuto),
+                .AndroidAuto => .Some(.CarPlay),
+                .AppleCarPlay => .Some(.CarWith),
+            }
+        }
+        if x >= 705 && x < 878 { return .Some(.Transport) }
+    }
+    if x < 880 {
+        if s.configurable() && y >= 350 && y < 402 {
+            if x >= 40 && x < 160 { return .Some(.CarWith) }
+            if x >= 160 && x < 320 { return .Some(.AndroidAuto) }
+            if x >= 320 && x < 470 { return .Some(.CarPlay) }
+        }
+        if s.output.screen == .Oem && !s.session.blocked() && x >= 44 && x < 258 && y >= 256 && y < 310 {
+            return .Some(primary(s))
+        }
+        return .None
+    }
+    if y >= 342 && y < 398 {
+        if x >= 902 && x < 1014 { return .Some(.Pdc) }
+        if x >= 1024 && x < 1136 { return .Some(.Reverse) }
+        if x >= 1146 && x < 1258 { return .Some(.Warning) }
+    }
+    if x >= 898 && x < 976 {
+        if y >= 141 && y < 199 { return .Some(.Back) }
+        if y >= 211 && y < 269 { return .Some(.BackLong) }
+    }
+    if x >= 1184 && x < 1262 {
+        if y >= 141 && y < 199 { return .Some(.Menu) }
+        if y >= 211 && y < 269 { return .Some(link_action(s)) }
+    }
+    let dx = x - KNOB_X
+    let dy = y - KNOB_Y
+    let radius2 = dx * dx + dy * dy
+    if radius2 > 92 * 92 { return .None }
+    if radius2 <= 42 * 42 { return .Some(.Press) }
+    if dx * dx > dy * dy {
+        if dx < 0 { .Some(.Left) } else { .Some(.Right) }
+    } else {
+        if dy < 0 { .Some(.Up) } else { .Some(.Down) }
+    }
+}
+
+pub fn Controls.hold(mut c: Controls, now: u64, mut pending: Vec<Command>) {
+    // Cancel a held BACK even if the key arrived after MENU in the same poll.
+    for cmd in pending {
+        if override_input(cmd) {
+            c.back_down = .None
+            c.help = false
+            return
+        }
+    }
+    if c.back_down is .Some(start) && now - start >= HOLD_MS {
+        c.back_down = .None
+        pending.push(.BackLong)
+    }
+}
+
+pub fn Controls.accept(mut c: Controls, s: Sim, e: RawEvent, now: u64, mut pending: Vec<Command>) {
+    let key = e.x_or_key_or_wheel
+    match e.kind {
+        0x100 => c.quit = true,
+        0x200 => {
+            let window_event = e.state & 255
+            if window_event == 13 { c.back_down = .None }
+            if window_event == 14 { c.quit = true }
+        },
+        0x300 => {
+            let repeat = (e.state & 0xff00) != 0
+            if key == 27 && repeat { return }
+            if key == 27 && c.help {
+                c.help = false
+            } else if key == 27 || key == 'q' {
+                c.quit = true
+            } else if key == 'v' && !repeat {
+                c.help = false
+                c.display_only = !c.display_only
+            } else if key == 'h' && !repeat && !s.session.blocked() {
+                c.display_only = false
+                c.help = !c.help
+            } else if key == 8 && !repeat && !s.session.blocked() {
+                c.back_down = .Some(now)
+            } else if keyboard(key, repeat) is .Some(cmd) {
+                pending.push(cmd)
+            }
+        },
+        0x301 => {
+            if key == 8 && c.back_down.is_some() {
+                c.hold(now, mut pending)
+                if c.back_down.is_some() { pending.push(.Back) }
+                c.back_down = .None
+            }
+        },
+        0x400 | 0x401 => {
+            c.x = e.x_or_key_or_wheel
+            c.y = e.y_or_direction
+            if e.kind == 0x401 && (e.button & 255) == 1 {
+                if c.display_only {
+                    c.display_only = false
+                } else if c.x >= 1183 && c.x < 1258 && c.y >= 14 && c.y < 46 && !s.session.blocked() {
+                    c.help = !c.help
+                } else if c.help && c.x < 880 && c.y >= 60 && c.y < 418 {
+                    c.help = false
+                } else if hit(s, c.x, c.y) is .Some(cmd) {
+                    pending.push(cmd)
+                }
+            }
+        },
+        0x403 => {
+            if key != 0 {
+                let left = (key > 0) != (e.y_or_direction == 1)
+                let steps = std.num.clamp(key, -16, 16)
+                let count = if steps < 0 { -steps } else { steps }
+                for _ in 0..count.to_u64() {
+                    pending.push(if left { .TurnLeft } else { .TurnRight })
+                }
+            }
+        },
+        _ => {},
+    }
+}

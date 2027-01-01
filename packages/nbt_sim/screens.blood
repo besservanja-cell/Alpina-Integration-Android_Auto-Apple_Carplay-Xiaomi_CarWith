@@ -1,0 +1,67 @@
+namespace nbt_sim
+
+priv fn welcome(c: Canvas, s: Sim, controls: Controls, replay: bool) needs { Cairo, std.mem.Arena } {
+    let (title, hint): (str, str) = match s.session.state() {
+        .Idle => (s.protocol(), "Smartphone-Projektion simulieren"),
+        .Discovering => ("Gerätesuche", "Simuliertes Gerät wird gesucht …"),
+        .Handshaking => ("Kopplung", "Verbindung wird ausgehandelt …"),
+        .Backgrounded => ("BMW iDrive", if s.menu { "MENU · Projektion im Hintergrund" } else { "Fahrzeuganzeige freigegeben" }),
+        .Disconnected => ("Getrennt", if s.session.error().is_some() { "Zeitüberschreitung im Simulator" } else { "Sitzung beendet" }),
+        .Streaming => ("", ""),
+    }
+    rect(c, 44.0, 124.0, 28.0, 3.0, AMBER, 1.5)
+    label(c, 84.0, 130.0, "B3   /   ORIGINAL NBT", 12.0, AMBER, true)
+    label(c, 42.0, 190.0, title, 41.0, WHITE, true)
+    label(c, 45.0, 224.0, hint, 18.0, 0xc9d3e1)
+    let (name, key): (str, str) = match primary(s) {
+        .Reset => ("Zurücksetzen", "X"),
+        .Disconnect => ("Abbrechen", "D"),
+        _ => if s.session.state() == .Idle { ("Verbinden", "B") } else { ("Fortsetzen", "B") },
+    }
+    let hot = !replay && !controls.display_only && hit(s, controls.x, controls.y) == .Some(primary(s))
+    rect(c, 44.0, 256.0, 214.0, 54.0, if hot { 0xffba70 } else { AMBER }, 9.0)
+    label(c, 64.0, 289.0, name, 17.0, INK, true)
+    rect(c, 214.0, 269.0, 27.0, 27.0, 0x281a0c, 5.0, 0.16)
+    center(c, 227.5, 288.0, key, 15.0, INK, true)
+    if s.configurable() {
+        let tabs: Vec<(str, str, f64, core.ProtocolId)> = [
+            ("1", "CarWith", 44.0, .XiaomiCarWith), ("2", "Android Auto", 164.0, .AndroidAuto),
+            ("3", "CarPlay", 324.0, .AppleCarPlay),
+        ]
+        for (digit, label_text, x, protocol) in tabs {
+            let active = s.session.protocol() == protocol
+            rect(c, x, 365.0, 22.0, 22.0, if active { AMBER } else { 0x334150 }, 4.0)
+            center(c, x + 11.0, 381.0, digit, 13.0, if active { INK } else { WHITE }, true)
+            label(c, x + 31.0, 381.0, label_text, 14.0, if active { WHITE } else { MUTED }, active)
+        }
+    } else if s.session.state() == .Discovering || s.session.state() == .Handshaking {
+        let phase: f64 = if s.session.state() == .Discovering { 0.0 } else { 1.0 }
+        let percent = (phase + (s.ms - s.output.since_ms).to_f64() / STEP_MS.to_f64()) / 2.0
+        rect(c, 44.0, 374.0, 350.0, 4.0, 0x344153, 2.0)
+        rect(c, 44.0, 374.0, 350.0 * percent, 4.0, AMBER)
+    }
+}
+
+priv fn help(c: Canvas) needs { Cairo, std.mem.Arena } {
+    rect(c, 0.0, 60.0, 880.0, 358.0, 0x0b1422, 0.0, 0.96)
+    label(c, 40.0, 106.0, "Bedienung", 24.0, WHITE, true)
+    label(c, 481.0, 104.0, "V   Nur Anzeige           H oder Esc   Schließen", 14.0, MUTED)
+    let entries: Vec<(str, str)> = [
+        ("J / K", "Drehen · auch per Mausrad"), ("← ↑ ↓ →", "Kippen · vier Richtungen"),
+        ("Enter", "Drücken · Detail öffnen"), ("⌫", "BACK kurz · zurück"),
+        ("B / ⌫ halten", "BACK lang · starten / fortsetzen"), ("M", "MENU · zu BMW iDrive"),
+        ("1 / 2 / 3", "Protokoll wählen in Idle"), ("T", "USB / Funk wechseln in Idle"),
+        ("P / R / W", "PDC / Rückwärts / Warnung"), ("D / F", "Trennen / Timeout simulieren"),
+        ("X", "Nach Trennung zurücksetzen"), ("Esc / Q", "Beenden · Aufnahme speichern"),
+    ]
+    for i in 0..entries.len() {
+        let (keys, title) = entries[i]
+        let x = 40.0 + (i / 6).to_f64() * 421.0
+        let y = 126.0 + (i % 6).to_f64() * 39.0
+        rect(c, x, y, 96.0, 28.0, 0x243244, 5.0)
+        center(c, x + 48.0, y + 19.0, keys, 13.5, WHITE, true)
+        label(c, x + 109.0, y + 20.0, title, 15.0, WHITE)
+    }
+    line(c, 40.0, 365.5, 839.0, 365.5, 0x344355)
+    label(c, 40.0, 394.0, "Nach Fahrzeugvorrang alle Schalter lösen und die Projektion bewusst mit B fortsetzen.", 15.0, AMBER)
+}

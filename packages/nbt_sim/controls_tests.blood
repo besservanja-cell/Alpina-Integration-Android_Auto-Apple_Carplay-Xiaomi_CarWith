@@ -1,0 +1,97 @@
+namespace nbt_sim
+
+test "desktop keys map to rotation, click and the four tilts" {
+    let controls = Controls {}
+    let keys: Vec<i32> = ['j', 'k', 13, 0x40000052, 0x4000004f, 0x40000051, 0x40000050]
+    let batch: Vec<Command> = []
+    for key in keys {
+        controls.accept(Sim {}, RawEvent { kind: 0x300, x_or_key_or_wheel: key }, 0, mut batch)
+    }
+    assert batch == [.TurnLeft, .TurnRight, .Press, .Up, .Right, .Down, .Left]
+    assert keyboard('p', true).is_none() && keyboard('m', true).is_none()
+    assert keyboard('r', true).is_none() && keyboard('w', true).is_none()
+    assert keyboard('k', true) == .Some(.TurnRight)
+}
+
+test "BACK emits once at the hold threshold and is cancelled by OEM and focus loss" {
+    let c = Controls {}
+    let s = Sim {}
+    let down = RawEvent { kind: 0x300, x_or_key_or_wheel: 8 }
+    let up = RawEvent { kind: 0x301, x_or_key_or_wheel: 8 }
+    let batch: Vec<Command> = []
+    c.accept(s, down, 0, mut batch)
+    c.accept(s, up, HOLD_MS - 1, mut batch)
+    c.accept(s, down, 800, mut batch)
+    c.hold(800 + HOLD_MS, mut batch)
+    c.accept(s, up, 1600, mut batch)
+    assert batch == [.Back, .BackLong]
+    c.accept(s, down, 2000, mut batch)
+    c.accept(s, RawEvent { kind: 0x200, state: 13 }, 2100, mut batch)
+    c.accept(s, up, 3000, mut batch)
+    c.accept(s, down, 3300, mut batch)
+    c.accept(s, RawEvent { kind: 0x300, x_or_key_or_wheel: 'm' }, 3500, mut batch)
+    c.hold(4300, mut batch)
+    c.accept(s, up, 4301, mut batch)
+    assert batch == [.Back, .BackLong, .Menu]
+}
+
+test "scaled SDL mouse controls share the physical knob and OEM hit targets" {
+    let s = Sim {}
+    let c = Controls {}
+    let batch: Vec<Command> = []
+    let clicks: Vec<(i32, i32)> = [
+        (1080, 205), (1080, 145), (1140, 205), (1080, 265), (1020, 205),
+        (939, 170), (939, 240), (1225, 170), (952, 360), (1083, 360), (1201, 360),
+    ]
+    for (x, y) in clicks {
+        c.accept(s, RawEvent { kind: 0x401, button: 1, x_or_key_or_wheel: x, y_or_direction: y }, 0, mut batch)
+    }
+    assert batch == [.Press, .Up, .Right, .Down, .Left, .Back, .BackLong, .Menu, .Pdc, .Reverse, .Warning]
+    batch.clear()
+    c.accept(s, RawEvent { kind: 0x403, x_or_key_or_wheel: 2 }, 0, mut batch)
+    c.accept(s, RawEvent { kind: 0x403, x_or_key_or_wheel: 1, y_or_direction: 1 }, 0, mut batch)
+    c.accept(s, RawEvent { kind: 0x403, x_or_key_or_wheel: -1 }, 0, mut batch)
+    assert batch == [.TurnLeft, .TurnLeft, .TurnRight, .TurnRight]
+    assert hit(s, 104, 270) == .Some(.BackLong)
+    assert hit(s, 1080, 50).is_none() && hit(s, -1, 100).is_none()
+}
+
+test "timeout and reset preserve hardware signals and restrict configuration to Idle" {
+    let run = Run { mode: .Live }
+    run.input(0, [.BackLong])?
+    run.input(150, [.Transport, .AndroidAuto])?
+    run.input(500, [.Pdc, .Timeout])?
+    assert run.sim.session.state() == .Disconnected
+    assert run.sim.session.error() == .Some(.Timeout)
+    run.input(750, [.Reset, .CarPlay, .Transport, .BackLong])?
+    assert run.sim.session.blocked() && !run.sim.configurable()
+    assert run.sim.session.protocol() == .XiaomiCarWith && run.sim.session.transport() == .Usb
+    run.input(880, [.Pdc])?
+    assert run.sim.configurable() && run.sim.session.error().is_none()
+    run.input(901, [.CarPlay, .Transport, .BackLong])?
+    run.advance(3000)?
+    assert run.sim.session.protocol() == .AppleCarPlay && run.sim.session.transport() == .BluetoothWifi
+    assert run.sim.session.state() == .Streaming
+    run.input(3010, [.TurnLeft, .Press])?
+    assert run.sim.focus == 3 && run.sim.detail
+    run.input(3050, [.Back, .Down])?
+    assert run.sim.focus == 0 && !run.sim.detail
+}
+
+test "MENU cancels help and BACK even when its key arrives first in a batch" {
+    let c = Controls {}
+    let batch: Vec<Command> = []
+    let keys: Vec<i32> = ['m', 'h', 8]
+    for key in keys {
+        c.accept(Sim {}, RawEvent { kind: 0x300, x_or_key_or_wheel: key }, 0, mut batch)
+    }
+    c.hold(0, mut batch)
+    assert batch == [.Menu] && !c.help
+    batch.clear()
+    c.hold(800, mut batch)
+    assert batch.is_empty()
+    c.accept(Sim {}, RawEvent { kind: 0x300, x_or_key_or_wheel: 'v' }, 900, mut batch)
+    assert c.display_only
+    c.accept(Sim {}, RawEvent { kind: 0x401, button: 1, x_or_key_or_wheel: 957, y_or_direction: 367 }, 950, mut batch)
+    assert !c.display_only && batch.is_empty()
+}

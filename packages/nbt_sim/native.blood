@@ -1,0 +1,102 @@
+/// Linux desktop ABI. Handles stay in this package and are released in reverse order.
+namespace nbt_sim
+
+@repr(transparent) @derive(Copy) priv struct Window { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct Renderer { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct Texture { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct Surface { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct Canvas { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct Pattern { priv raw: u64 }
+
+/// SDL2 SDL_Event is a 56-byte union on Linux x86-64. Read only the members
+/// of the actual event type. The final u64 fields also ensure pointer alignment.
+@repr(C) @derive(Copy)
+priv struct RawEvent {
+    priv kind: u32 = 0
+    priv timestamp: u32 = 0
+    priv window_id: u32 = 0
+    priv state: u32 = 0
+    priv button: u32 = 0
+    priv x_or_key_or_wheel: i32 = 0
+    priv y_or_direction: i32 = 0
+    priv reserved: u32 = 0
+    priv tail: [u64; 3] = [0, 0, 0]
+}
+
+priv extern service Sdl {
+    fn hint(name: std.ffi.CStr, value: std.ffi.CStr) -> i32 = "SDL_SetHint"
+    fn init(flags: u32) -> i32 = "SDL_Init"
+    fn quit() = "SDL_Quit"
+    fn error() -> std.ffi.CStr = "SDL_GetError"
+    fn window(title: std.ffi.CStr, x: i32, y: i32, w: i32, h: i32, flags: u32) -> Option<Window> = "SDL_CreateWindow"
+    fn minimum_size(win: Window, w: i32, h: i32) = "SDL_SetWindowMinimumSize"
+    fn destroy_window(win: Window) = "SDL_DestroyWindow"
+    fn renderer(win: Window, index: i32, flags: u32) -> Option<Renderer> = "SDL_CreateRenderer"
+    fn destroy_renderer(r: Renderer) = "SDL_DestroyRenderer"
+    fn logical_size(r: Renderer, w: i32, h: i32) -> i32 = "SDL_RenderSetLogicalSize"
+    fn texture(r: Renderer, format: u32, access: i32, w: i32, h: i32) -> Option<Texture> = "SDL_CreateTexture"
+    fn scale_mode(t: Texture, mode: i32) -> i32 = "SDL_SetTextureScaleMode"
+    fn destroy_texture(t: Texture) = "SDL_DestroyTexture"
+    fn update(t: Texture, area: Option<std.ffi.Ptr<u8>>, pixels: std.ffi.Ptr<u8>, pitch: i32) -> i32 = "SDL_UpdateTexture"
+    fn clear(r: Renderer) -> i32 = "SDL_RenderClear"
+    fn copy(r: Renderer, t: Texture, src: Option<std.ffi.Ptr<u8>>, dst: Option<std.ffi.Ptr<u8>>) -> i32 = "SDL_RenderCopy"
+    fn present(r: Renderer) = "SDL_RenderPresent"
+    fn poll(mut event: RawEvent) -> i32 = "SDL_PollEvent"
+}
+
+@repr(C) @derive(Copy)
+priv struct Extents {
+    priv x: f64 = 0.0
+    priv y: f64 = 0.0
+    priv width: f64 = 0.0
+    priv height: f64 = 0.0
+    priv advance: f64 = 0.0
+    priv dy: f64 = 0.0
+}
+
+priv extern service Fonts {
+    fn init() -> i32 = "FcInit"
+    fn finish() = "FcFini"
+}
+
+priv extern service Cairo {
+    fn release_caches() = "cairo_debug_reset_static_data"
+    fn image(format: i32, width: i32, height: i32) -> Surface = "cairo_image_surface_create"
+    fn destroy_surface(surface: Surface) = "cairo_surface_destroy"
+    fn flush(surface: Surface) = "cairo_surface_flush"
+    fn paint(c: Canvas) = "cairo_paint"
+    fn background(c: Canvas, surface: Surface, x: f64, y: f64) = "cairo_set_source_surface"
+    fn new_path(c: Canvas) = "cairo_new_path"
+    fn data(surface: Surface) -> std.ffi.Ptr<u8> = "cairo_image_surface_get_data"
+    fn stride(surface: Surface) -> i32 = "cairo_image_surface_get_stride"
+    fn create(surface: Surface) -> Canvas = "cairo_create"
+    fn destroy(c: Canvas) = "cairo_destroy"
+    fn status(c: Canvas) -> i32 = "cairo_status"
+    fn save(c: Canvas) = "cairo_save"
+    fn restore(c: Canvas) = "cairo_restore"
+    fn translate(c: Canvas, x: f64, y: f64) = "cairo_translate"
+    fn rotate(c: Canvas, radians: f64) = "cairo_rotate"
+    fn scale(c: Canvas, x: f64, y: f64) = "cairo_scale"
+    fn color(c: Canvas, r: f64, g: f64, b: f64, a: f64) = "cairo_set_source_rgba"
+    fn line_width(c: Canvas, width: f64) = "cairo_set_line_width"
+    fn line_cap(c: Canvas, cap: i32) = "cairo_set_line_cap"
+    fn line_join(c: Canvas, join: i32) = "cairo_set_line_join"
+    fn rectangle(c: Canvas, x: f64, y: f64, w: f64, h: f64) = "cairo_rectangle"
+    fn arc(c: Canvas, x: f64, y: f64, r: f64, start: f64, end: f64) = "cairo_arc"
+    fn to(c: Canvas, x: f64, y: f64) = "cairo_move_to"
+    fn line(c: Canvas, x: f64, y: f64) = "cairo_line_to"
+    fn curve(c: Canvas, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) = "cairo_curve_to"
+    fn close(c: Canvas) = "cairo_close_path"
+    fn fill(c: Canvas) = "cairo_fill"
+    fn stroke(c: Canvas) = "cairo_stroke"
+    fn clip(c: Canvas) = "cairo_clip"
+    fn font(c: Canvas, name: std.ffi.CStr, slant: i32, weight: i32) = "cairo_select_font_face"
+    fn size(c: Canvas, pixels: f64) = "cairo_set_font_size"
+    fn text(c: Canvas, label: std.ffi.CStr) = "cairo_show_text"
+    fn measure(c: Canvas, label: std.ffi.CStr, mut bounds: Extents) = "cairo_text_extents"
+    fn linear(x1: f64, y1: f64, x2: f64, y2: f64) -> Pattern = "cairo_pattern_create_linear"
+    fn radial(x1: f64, y1: f64, r1: f64, x2: f64, y2: f64, r2: f64) -> Pattern = "cairo_pattern_create_radial"
+    fn stop(p: Pattern, at: f64, r: f64, g: f64, b: f64, a: f64) = "cairo_pattern_add_color_stop_rgba"
+    fn source(c: Canvas, p: Pattern) = "cairo_set_source"
+    fn destroy_pattern(p: Pattern) = "cairo_pattern_destroy"
+}
