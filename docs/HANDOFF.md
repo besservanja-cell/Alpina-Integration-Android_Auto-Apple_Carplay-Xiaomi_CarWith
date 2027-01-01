@@ -42,3 +42,11 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
 - Acht Pakete unter `packages/*` mit `caps: []`, `test_caps: []` und je einem Minimaltest. `blood check`, `blood test` (8/8 nativ), `blood test --engine vm` (8/8) und `blood lint` erfolgreich. Cache-Ausschluss mit `git check-ignore` geprüft.
 - In dieser Cloud-Instanz vor dem Testen `export PATH="/workspace/.blood/bin:/workspace/llvm/usr/lib/llvm-19/bin:$PATH"` ausführen. Beide Installationen liegen außerhalb des Checkouts.
 - Als Nächstes M1 für `core` und `idrive_hmi` mit Service-Fakes und `verify`.
+
+## 2027-01-01 – OpenAI Codex (M1 auf dem Host abgeschlossen)
+
+- [`core`](../packages/core/README.md) enthält Domänentypen, sieben HAL-Services und die sechsphasige Session mit Fehlern, Timeout und Reset. [`idrive_hmi`](../packages/idrive_hmi/README.md) übersetzt Controller- und Lenkradtasten für Rotary und D-Pad. Die beiden M0-Minimaltests dieser Pakete sind durch fachliche Tests ersetzt.
+- MENU, PDC, Rückwärtsgang und Warnungen verdrängen die Projektion in einem Schritt. Aktive Fahrzeugmeldungen überstehen einen Verbindungsreset. Nach der Freigabe ist ein neuer langer BACK-Druck vorgesehen.
+- `verify` ist nur Testabhängigkeit. Die vollständige Suche ergab je Protokoll und Transport 83 erreichbare Zustände mit 484 zustandsändernden Übergängen. Alle sechs Phasen sind erreichbar, ohne Deadlock. Dazu kamen 2 × 256 generierte Ereignisfolgen und Tests mit HAL-Fakes.
+- Blood 0.0.29, `blood check`, `blood test` (18/18) und `blood lint` erfolgreich. Auch mit leerem Cache nach `blood pkg fetch` und `--frozen` reproduziert. Der gemischte Lauf nutzt die VM für 16 Tests und Clang für zwei zustandsbehaftete Fakes. In dieser Instanz liegt der Paketcache unter `XDG_CACHE_HOME=/workspace/.cache`.
+- Nächster Schritt ist [M2](PLAN.md) mit `nbt_sim`, priorisierter Eingabe und Replay. Der jeweilige Host-Adapter liefert Timeout-Ereignisse. Reale Sensorlatenz, Telefonverbindung und Fahrzeugverhalten sind weiterhin ungeprüft.

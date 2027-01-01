@@ -1,0 +1,97 @@
+namespace idrive_hmi
+
+@derive(Copy, Eq)
+priv enum Call {
+    Screen(core.Source), Audio(core.Source), VideoFrame, Samples,
+    Transition(u64, core.SessionState, core.SessionState, core.SessionEvent),
+}
+
+priv service Probe {
+    fn complete() -> bool
+}
+
+priv fn expect(calls: Vec<Call>, cursor: std.cell.Cell<u64>, actual: Call) {
+    let i = cursor.get()
+    assert i < calls.len()
+    assert calls[i] == actual
+    cursor.set(i + 1)
+}
+
+/// Check the exact order of calls without a host clock, locks or hardware.
+priv layer Expected(calls: Vec<Call>): core.Display, core.AudioOut, core.Clock, core.Log, Probe {
+    let cursor: std.cell.Cell<u64> = std.cell.Cell.new<u64>(0)
+
+    fn select(source: core.Source) { expect(calls, cursor, .Screen(source)) }
+    fn route(source: core.Source) { expect(calls, cursor, .Audio(source)) }
+    fn present(_frame: core.VideoFrame) { expect(calls, cursor, .VideoFrame) }
+    fn play(_pcm: core.AudioPcm) { expect(calls, cursor, .Samples) }
+    fn monotonic_ms() -> u64 { 123 }
+    fn transition(at_ms: u64, before: core.SessionState, after: core.SessionState, event: core.SessionEvent) {
+        expect(calls, cursor, .Transition(at_ms, before, after, event))
+    }
+    fn complete() -> bool { cursor.get() == calls.len() }
+}
+
+priv layer Input(event: Option<core.InputEvent>): core.InputSource {
+    fn poll() -> Option<core.InputEvent> { event }
+}
+
+test "input polling returns the display to OEM before audio and logging in the same call" {
+    let overrides: Vec<(core.InputEvent, core.SessionEvent)> = [
+        (.Menu, .Menu), (.Pdc(true), .Pdc(true)),
+        (.Reverse(true), .Reverse(true)), (.Warning(true), .Warning(true)),
+    ]
+    for (input, expected) in overrides {
+        let calls: Vec<Call> = [
+            .Transition(123, .Idle, .Discovering, .Project),
+            .Transition(123, .Discovering, .Handshaking, .Discovered),
+            .Screen(.Projection), .Audio(.Projection),
+            .Transition(123, .Handshaking, .Streaming, .HandshakeComplete),
+            .Screen(.Oem), .Audio(.Oem),
+            .Transition(123, .Streaming, .Backgrounded, expected),
+        ]
+        provide { Expected(calls), Input(.Some(input)) } {
+            let s = core.Session.new(.XiaomiCarWith, .Usb)
+            assert handle(mut s, .Press, .Dpad).is_none()
+            assert handle(mut s, .BackLong, .Dpad).is_none()
+            s.dispatch(.Discovered)
+            s.dispatch(.HandshakeComplete)
+            assert s.state() == .Streaming
+            assert handle(mut s, .Press, .Dpad) == .Some(.Select)
+            assert poll(mut s, .Dpad).is_none()
+            assert s.state() == .Backgrounded
+            assert Probe.complete()
+            assert handle(mut s, .Press, .Dpad).is_none()
+            assert poll(mut s, .Dpad).is_none()
+        }
+    }
+}
+
+test "late frames and samples are suppressed after MENU or loss of connection" {
+    let frame = core.VideoFrame { timestamp_us: 1, width: 1280, height: 480, data: [1] }
+    let pcm = core.AudioPcm { timestamp_us: 1, sample_rate_hz: 48000, channels: 2, samples: [4, -4] }
+    let calls: Vec<Call> = [
+        .VideoFrame, .Samples,
+        .Screen(.Oem), .Audio(.Oem),
+        .Transition(123, .Streaming, .Backgrounded, .Menu),
+        .Screen(.Projection), .Audio(.Projection),
+        .Transition(123, .Backgrounded, .Streaming, .Project),
+        .Screen(.Oem), .Audio(.Oem),
+        .Transition(123, .Streaming, .Disconnected, .Failed(.Timeout)),
+    ]
+    provide { Expected(calls), Input(.None) } {
+        let s = core.Session.new(.AndroidAuto, .BluetoothWifi).next(.Project).next(.Discovered).next(.HandshakeComplete)
+        assert poll(mut s, .Rotary).is_none()
+        s.present(frame)?
+        s.play(pcm)?
+        assert handle(mut s, .Menu, .Rotary).is_none()
+        s.present(frame)?
+        s.play(pcm)?
+        assert handle(mut s, .BackLong, .Rotary).is_none()
+        assert s.state() == .Streaming
+        s.dispatch(.Failed(.Timeout))
+        s.present(frame)?
+        s.play(pcm)?
+        assert Probe.complete()
+    }
+}

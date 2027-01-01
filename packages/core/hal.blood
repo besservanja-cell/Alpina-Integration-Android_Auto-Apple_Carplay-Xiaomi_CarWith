@@ -1,0 +1,62 @@
+namespace core
+
+@derive(Copy, Eq)
+pub enum Source { Oem, Projection }
+
+pub service Display {
+    /// A nonblocking switch. Selecting OEM must also invalidate queued projection frames.
+    fn select(source: Source)
+    fn present(frame: VideoFrame) fails { ConnectionError }
+}
+
+pub service AudioOut {
+    fn route(source: Source)
+    fn play(pcm: AudioPcm) fails { ConnectionError }
+}
+
+pub service MicIn {
+    fn capture() -> Option<AudioPcm> fails { ConnectionError }
+}
+
+pub service InputSource {
+    /// Nonblocking. Give pending OEM overrides priority over navigation events.
+    fn poll() -> Option<InputEvent>
+}
+
+pub service Transport {
+    fn open(kind: TransportKind) fails { ConnectionError }
+    fn send(data: [u8]) fails { ConnectionError }
+    fn receive() -> Option<Vec<u8>> fails { ConnectionError }
+    fn close()
+}
+
+pub service Clock {
+    fn monotonic_ms() -> u64
+}
+
+pub service Log {
+    fn transition(at_ms: u64, before: SessionState, after: SessionState, event: SessionEvent)
+}
+
+/// Apply one event synchronously. Hand the screen back before audio or logging.
+pub fn Session.dispatch(mut s: Session, event: SessionEvent) needs { Display, AudioOut, Clock, Log } {
+    let before = s.state()
+    s = s.next(event)
+    if before == s.state() { return }
+
+    if before == .Streaming || s.state() == .Streaming {
+        let source: Source = if s.state() == .Streaming { .Projection } else { .Oem }
+        Display.select(source)
+        AudioOut.route(source)
+    }
+    Log.transition(Clock.monotonic_ms(), before, s.state(), event)
+}
+
+/// Drop late media while the OEM owns the screen.
+pub fn Session.present(s: Session, frame: VideoFrame) needs { Display } fails { ConnectionError } {
+    if s.state() == .Streaming { Display.present(frame)? }
+}
+
+pub fn Session.play(s: Session, pcm: AudioPcm) needs { AudioOut } fails { ConnectionError } {
+    if s.state() == .Streaming { AudioOut.play(pcm)? }
+}

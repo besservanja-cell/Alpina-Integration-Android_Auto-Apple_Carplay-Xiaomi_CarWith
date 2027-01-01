@@ -1,0 +1,36 @@
+namespace core
+
+@derive(Copy, Eq, Hash)
+pub enum ProtocolId { XiaomiCarWith, AndroidAuto, AppleCarPlay }
+
+@derive(Copy, Eq, Hash)
+pub enum TransportKind { Usb, BluetoothWifi }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ConnectionError { Timeout, LinkLost, HandshakeRejected, InvalidFrame, DeviceFault }
+
+/// One encoded H.264 access unit. Timestamps use the session's media timeline.
+pub struct VideoFrame {
+    pub timestamp_us: u64
+    pub width: u16
+    pub height: u16
+    pub data: Vec<u8>
+}
+
+/// Interleaved signed 16-bit samples in channel order.
+pub struct AudioPcm {
+    pub timestamp_us: u64
+    pub sample_rate_hz: u32
+    pub channels: u8
+    pub samples: Vec<i16>
+}
+
+/// The hardware adapter classifies BACK duration and reports both sensor edges.
+@derive(Copy, Eq)
+pub enum InputEvent {
+    TurnLeft, TurnRight, Press,
+    TiltLeft, TiltRight, TiltUp, TiltDown,
+    BackShort, BackLong, Menu, Media, Tel, Nav,
+    WheelPrevious, WheelNext, WheelVoice,
+    Pdc(bool), Reverse(bool), Warning(bool),
+}

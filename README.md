@@ -4,7 +4,7 @@ Projekt zur nativen Integration von **Xiaomi CarWith** (Priorität 1), **Android
 
 ## Status
 
-- **Phase:** Architektur & Masterplan bereit – **Start Phase A (Blood) durch OpenAI Codex (Meilenstein M0)**
+- **Phase:** Phase A, M0 und M1 auf dem Host geprüft. [Session und HAL](packages/core/README.md) sowie [iDrive-Bedienung](packages/idrive_hmi/README.md) sind in Blood umgesetzt. Als Nächstes folgt der Host-Simulator (M2).
 - **2-Phasen-Ansatz:**
   1. **Phase A (`packages/`):** Host-First-Entwicklung, Protokoll-Cores, Simulator (`nbt_sim`) und Read-Only-Deployer in **Blood** (`anomalyco/blood`).
   2. **Phase B (`targets/nbt_qnx65_x86/`):** Portierung der verifizierten Module auf **C/C++ für BMW NBT / QNX 6.5 x86**.

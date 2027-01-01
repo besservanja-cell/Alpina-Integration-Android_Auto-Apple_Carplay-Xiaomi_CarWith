@@ -1,0 +1,34 @@
+namespace idrive_hmi
+
+test "rotary focus and D-pad navigation" {
+    assert translate(.TurnLeft, .Rotary) == .Key(.PreviousFocus)
+    assert translate(.TurnRight, .Rotary) == .Key(.NextFocus)
+    assert translate(.TurnLeft, .Dpad) == .Key(.Left)
+    assert translate(.TurnRight, .Dpad) == .Key(.Right)
+}
+
+test "controller and steering wheel bindings are independent of focus mode" {
+    let modes: Vec<Navigation> = [.Rotary, .Dpad]
+    for mode in modes {
+        assert translate(.Press, mode) == .Key(.Select)
+        assert translate(.TiltLeft, mode) == .Key(.Left)
+        assert translate(.TiltRight, mode) == .Key(.Right)
+        assert translate(.TiltUp, mode) == .Key(.Up)
+        assert translate(.TiltDown, mode) == .Key(.Down)
+        assert translate(.BackShort, mode) == .Key(.Back)
+        assert translate(.BackLong, mode) == .Session(.Project)
+        assert translate(.Media, mode) == .Key(.Media)
+        assert translate(.Tel, mode) == .Key(.Telephone)
+        assert translate(.Nav, mode) == .Key(.Navigation)
+        assert translate(.WheelPrevious, mode) == .Key(.PreviousTrack)
+        assert translate(.WheelNext, mode) == .Key(.NextTrack)
+        assert translate(.WheelVoice, mode) == .Key(.Voice)
+        assert translate(.Menu, mode) == .Session(.Menu)
+        assert translate(.Pdc(true), mode) == .Session(.Pdc(true))
+        assert translate(.Pdc(false), mode) == .Session(.Pdc(false))
+        assert translate(.Reverse(true), mode) == .Session(.Reverse(true))
+        assert translate(.Reverse(false), mode) == .Session(.Reverse(false))
+        assert translate(.Warning(true), mode) == .Session(.Warning(true))
+        assert translate(.Warning(false), mode) == .Session(.Warning(false))
+    }
+}

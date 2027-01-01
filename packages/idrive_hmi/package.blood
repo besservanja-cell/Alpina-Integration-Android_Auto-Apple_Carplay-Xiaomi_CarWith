@@ -2,4 +2,6 @@ Package {
     name: "idrive_hmi"
     caps: []
     test_caps: []
+    deps: [Dep { name: "core", source: .Path { path: "../core" } }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
 }

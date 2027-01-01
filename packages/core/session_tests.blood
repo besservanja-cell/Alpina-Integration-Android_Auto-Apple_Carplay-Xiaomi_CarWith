@@ -1,0 +1,76 @@
+namespace core
+
+test "session lifecycle and deterministic reset" {
+    let idle = Session.new(.XiaomiCarWith, .Usb)
+    assert idle.state() == .Idle
+    assert idle.protocol() == .XiaomiCarWith
+    assert idle.transport() == .Usb
+    let discovering = idle.next(.Project)
+    assert discovering.state() == .Discovering
+    let handshaking = discovering.next(.Discovered)
+    assert handshaking.state() == .Handshaking
+    let streaming = handshaking.next(.HandshakeComplete)
+    assert streaming.state() == .Streaming
+    let background = streaming.next(.Menu)
+    assert background.state() == .Backgrounded
+    assert background.next(.Project) == streaming
+    let disconnected = background.next(.Disconnect)
+    assert disconnected.state() == .Disconnected
+    assert disconnected.error().is_none()
+    assert disconnected.next(.Reset) == idle
+}
+
+test "timeout or error ends each active phase and preserves the first cause until reset" {
+    let idle = Session.new(.AndroidAuto, .BluetoothWifi)
+    let searching = idle.next(.Project)
+    let negotiating = searching.next(.Discovered)
+    let streaming = negotiating.next(.HandshakeComplete)
+    let active: Vec<Session> = [searching, negotiating, streaming, streaming.next(.Menu)]
+    let errors: Vec<ConnectionError> = [.Timeout, .HandshakeRejected, .LinkLost, .InvalidFrame, .DeviceFault]
+    for s in active {
+        for reason in errors {
+            let failed = s.next(.Failed(reason))
+            assert failed.state() == .Disconnected
+            assert failed.error() == .Some(reason)
+            assert failed.next(.Failed(.LinkLost)).next(.Disconnect) == failed
+            assert failed.next(.Project) == failed
+            assert failed.next(.Reset) == idle
+        }
+    }
+}
+
+test "duplicate and out of order events cannot advance the link" {
+    let idle = Session.new(.AppleCarPlay, .Usb)
+    assert idle.next(.HandshakeComplete).next(.Discovered).next(.Failed(.Timeout)) == idle
+    let searching = idle.next(.Project)
+    assert searching.next(.HandshakeComplete).next(.Reset) == searching
+    let handshaking = searching.next(.Discovered)
+    assert handshaking.next(.Discovered) == handshaking
+    let background = handshaking.next(.HandshakeComplete).next(.Menu)
+    assert background.next(.HandshakeComplete) == background
+    let closed = background.next(.Disconnect)
+    assert closed.next(.Discovered).next(.HandshakeComplete) == closed
+}
+
+test "an OEM request during connection cancels pending foreground even after release" {
+    let searching = Session.new(.AppleCarPlay, .BluetoothWifi).next(.Project)
+    let hidden = searching.next(.Menu).next(.Discovered).next(.HandshakeComplete)
+    assert hidden.state() == .Backgrounded
+    let negotiating = searching.next(.Discovered).next(.Reverse(true))
+    assert negotiating.next(.Project).next(.Reverse(false)).next(.HandshakeComplete) == hidden
+    assert hidden.next(.Project).state() == .Streaming
+}
+
+test "clearing one OEM signal cannot release another even across reset" {
+    let idle = Session.new(.XiaomiCarWith, .Usb)
+    let live = idle.next(.Project).next(.Discovered).next(.HandshakeComplete)
+    let held = live.next(.Pdc(true)).next(.Reverse(true)).next(.Warning(true))
+    assert held.state() == .Backgrounded
+    let reversing = held.next(.Pdc(false)).next(.Warning(false))
+    assert reversing.next(.Project) == reversing
+    let reset = reversing.next(.Disconnect).next(.Reset)
+    assert reset.state() == .Idle
+    assert reset.blocked()
+    assert reset.next(.Project) == reset
+    assert reset.next(.Reverse(false)) == idle
+}

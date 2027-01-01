@@ -1,0 +1,90 @@
+namespace core
+
+@derive(Copy, Eq, Hash)
+pub enum SessionState { Idle, Discovering, Handshaking, Streaming, Backgrounded, Disconnected }
+
+@derive(Copy, Eq, Show)
+pub enum SessionEvent {
+    Project, Discovered, HandshakeComplete, Disconnect, Failed(ConnectionError), Reset,
+    Menu, Pdc(bool), Reverse(bool), Warning(bool),
+}
+
+@derive(Copy, Eq, Hash)
+pub struct Session {
+    priv protocol_id: ProtocolId
+    priv link: TransportKind
+    priv phase: SessionState = .Idle
+    priv failure: Option<ConnectionError> = .None
+    priv requested: bool = false
+    priv pdc: bool = false
+    priv reverse: bool = false
+    priv warning: bool = false
+}
+
+pub fn Session.new(protocol: ProtocolId, transport: TransportKind) -> Session {
+    Session { protocol_id: protocol, link: transport }
+}
+
+pub fn Session.protocol(s: Session) -> ProtocolId { s.protocol_id }
+pub fn Session.transport(s: Session) -> TransportKind { s.link }
+pub fn Session.state(s: Session) -> SessionState { s.phase }
+pub fn Session.error(s: Session) -> Option<ConnectionError> { s.failure }
+pub fn Session.blocked(s: Session) -> bool { s.pdc || s.reverse || s.warning }
+
+priv fn Session.finish(mut s: Session, reason: Option<ConnectionError>) {
+    if s.phase != .Idle && s.phase != .Disconnected {
+        s.phase = .Disconnected
+        s.failure = reason
+        s.requested = false
+    }
+}
+
+/// Pure transition used by dispatch, replay and exhaustive verification.
+/// Out-of-order notifications are ignored. Only Project can request the foreground.
+pub fn Session.next(s: Session, event: SessionEvent) -> Session {
+    let next = s
+    match event {
+        .Project => {
+            if !s.blocked() {
+                match s.phase {
+                    .Idle => {
+                        next.phase = .Discovering
+                        next.requested = true
+                    },
+                    .Discovering | .Handshaking => next.requested = true,
+                    .Backgrounded => next.phase = .Streaming,
+                    .Streaming | .Disconnected => {},
+                }
+            }
+        },
+        .Discovered => {
+            if s.phase == .Discovering { next.phase = .Handshaking }
+        },
+        .HandshakeComplete => {
+            if s.phase == .Handshaking {
+                next.phase = if s.requested { .Streaming } else { .Backgrounded }
+                next.requested = false
+            }
+        },
+        .Disconnect => next.finish(.None),
+        .Failed(reason) => next.finish(.Some(reason)),
+        .Reset => {
+            // A link reset cannot clear a physical sensor.
+            if s.phase == .Disconnected {
+                next.phase = .Idle
+                next.failure = .None
+            }
+        },
+        .Pdc(active) => next.pdc = active,
+        .Reverse(active) => next.reverse = active,
+        .Warning(active) => next.warning = active,
+        .Menu => {},
+    }
+
+    // Safety takes precedence over every protocol and in-flight handshake.
+    if next.blocked() || event == .Menu {
+        next.requested = false
+        if next.phase == .Streaming { next.phase = .Backgrounded }
+    }
+    next
+}

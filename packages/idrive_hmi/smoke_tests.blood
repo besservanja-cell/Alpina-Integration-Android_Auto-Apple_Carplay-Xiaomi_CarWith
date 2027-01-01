@@ -1,6 +1,0 @@
-namespace idrive_hmi
-
-test "idrive_hmi harness" {
-    let value: u8 = 1
-    assert value + 1 == 2
-}

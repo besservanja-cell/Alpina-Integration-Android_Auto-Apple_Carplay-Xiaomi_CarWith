@@ -44,7 +44,16 @@ Blood strukturiert Multi-Package-Projekte über Manifeste:
 
 ## 3. Empfohlener Entwickler-Workflow (Inner Loop)
 
-Die folgenden Befehle im Repository-Stamm ausführen, damit alle acht Pakete erfasst werden.
+Alle Befehle im Repository-Stamm ausführen, damit alle acht Pakete erfasst werden. Nach dem ersten Checkout die in `package.lock` festgeschriebene Testabhängigkeit `verify` laden und prüfen. Mit gefülltem Cache funktioniert der folgende Ablauf auch ab dem zweiten Befehl offline.
+
+```sh
+blood pkg fetch
+blood --frozen check
+blood --frozen test
+blood --frozen lint
+```
+
+Für einen vollständigen Testlauf ohne gespeicherte Prüfergebnisse `BLOOD_NO_VERDICT_CACHE=1 blood test` nutzen. Die beiden HAL-Tests verwenden eine zustandsbehaftete Testschicht. Blood 0.0.29 verlangt dafür native Ausführung. `BLOOD_TEST_VM=1 blood test` wählt die VM für die übrigen Tests und verwendet Clang für diese beiden.
 
 1. **Vor neuem Code suchen (keine Doppel-Implementierung):**
    - `blood pkg search <keyword>` (lokale/offizielle Pakete prüfen)
@@ -65,4 +74,4 @@ Die folgenden Befehle im Repository-Stamm ausführen, damit alle acht Pakete erf
 - **Untrusted Network-Inputs:** Die Standard-`Map` / `Set` nutzt unseeded Hashing; für Daten aus untrusted Quellen (Netzwerk-Frames, USB-/BLE-Pakete, JSON-Inputs) **`std.SecureMap`** verwenden.
 - **Typed Effects statt versteckter Seiteneffekte:** Alle Hardware- und OS-Zugriffe (`Display`, `AudioOut`, `MicIn`, `Transport`, `Clock`, `Fs`, `Log`) über Blood-Services modellieren, damit Tests und `nbt_sim` sauber austauschbare Fakes liefern können.
 - **Zielplattform-Grenze:** Blood compiliert nativ für Linux/macOS/Windows sowie WebAssembly, aber **nicht** für **QNX 6.5 (32-bit x86)**. Die Portierung aufs BMW NBT erfolgt daher erst in **Phase B** unter `targets/nbt_qnx65_x86/` (siehe [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)).
-- **Version pinnen & dokumentieren:** Sobald M0 angelegt ist, die genutzte Blood-Version in `docs/HANDOFF.md` (und ggf. in `workspace.blood`) dokumentieren, damit Antigravity und Codex auf demselben Stand bleiben.
+- **Version pinnen & dokumentieren:** Bei einem Versionswechsel `workspace.blood`, `package.lock` und `docs/HANDOFF.md` gemeinsam aktualisieren.

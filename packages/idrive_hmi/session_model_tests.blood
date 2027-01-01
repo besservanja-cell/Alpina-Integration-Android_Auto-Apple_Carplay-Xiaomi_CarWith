@@ -1,0 +1,140 @@
+namespace idrive_hmi
+
+/// Use the production state (including all independent holds), not just its phase.
+@derive(Copy)
+priv struct SessionModel {
+    priv protocol: core.ProtocolId
+    priv link: core.TransportKind
+}
+
+priv fn events() -> Vec<core.SessionEvent> {
+    [
+        .Project, .Discovered, .HandshakeComplete, .Disconnect, .Reset, .Menu,
+        .Pdc(true), .Pdc(false), .Reverse(true), .Reverse(false), .Warning(true), .Warning(false),
+        .Failed(.Timeout), .Failed(.LinkLost), .Failed(.HandshakeRejected),
+        .Failed(.InvalidFrame), .Failed(.DeviceFault),
+    ]
+}
+
+impl verify.Named<core.SessionEvent> for SessionModel {
+    fn action_name(_m: Self, event: core.SessionEvent) -> str { std.text.show(event) }
+}
+
+impl verify.Model<core.Session, core.SessionEvent> for SessionModel {
+    fn init(m: Self, mut out: Vec<core.Session>) {
+        out.push(core.Session.new(m.protocol, m.link))
+    }
+
+    fn actions(_m: Self, _s: core.Session, mut out: Vec<core.SessionEvent>) {
+        for event in events() { out.push(event) }
+    }
+
+    fn step(_m: Self, s: core.Session, event: core.SessionEvent) -> Option<core.Session> {
+        let next = s.next(event)
+        // A duplicate or ignored input cannot count as an escape from a deadlock.
+        if next == s { .None } else { .Some(next) }
+    }
+
+    fn check(m: Self, s: core.Session, mut broken: Vec<verify.FailureId>) {
+        // Even if sensors can toggle, no link phase may be a trap.
+        let reset = s.next(.Disconnect).next(.Reset)
+        if reset.state() != .Idle || reset.error().is_some() || reset.blocked() != s.blocked() {
+            broken.push(verify.FailureId.invariant("reset", .Custom("cannot_return_to_idle")))
+        }
+        if s.protocol() != m.protocol || s.transport() != m.link {
+            broken.push(verify.FailureId.invariant("session", .Custom("configuration_changed")))
+        }
+        if s.blocked() && (s.state() == .Streaming || s.next(.Project) != s) {
+            broken.push(verify.FailureId.invariant("safety", .Custom("active_hold_bypassed")))
+        }
+        if s.state() == .Streaming {
+            let overrides: Vec<core.InputEvent> = [.Menu, .Pdc(true), .Reverse(true), .Warning(true)]
+            let modes: Vec<Navigation> = [.Rotary, .Dpad]
+            for mode in modes {
+                for input in overrides {
+                    let action = translate(input, mode)
+                    if action is .Session(event) {
+                        if s.next(event).state() != .Backgrounded {
+                            broken.push(verify.FailureId.invariant("override", .Custom("not_immediate")))
+                        }
+                    } else {
+                        broken.push(verify.FailureId.invariant("override", .Custom("forwarded_to_phone")))
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "exact exploration reaches every phase without deadlocks for every protocol and link" {
+    let protocols: Vec<core.ProtocolId> = [.XiaomiCarWith, .AndroidAuto, .AppleCarPlay]
+    let links: Vec<core.TransportKind> = [.Usb, .BluetoothWifi]
+    let required: Vec<core.SessionState> = [
+        .Idle, .Discovering, .Handshaking, .Streaming, .Backgrounded, .Disconnected,
+    ]
+    for protocol in protocols {
+        for link in links {
+            let model = SessionModel { protocol, link }
+            let spec = verify.spec<SessionModel, core.Session, core.SessionEvent>(model)
+            let space = spec.explore(.{ name: "idrive", deadlock: true })
+            assert space.is_exhausted()
+            let reached: Set<core.SessionState> = Set.new()
+            for i in 0..space.states_len() {
+                if space.get_cloned(i) is .Some(s) {
+                    let _ = reached.insert(s.state())
+                }
+            }
+            for phase in required { assert reached.contains(phase) }
+        }
+    }
+}
+
+test "only long BACK after the last hold clears may restore a live projection" {
+    let inputs: Vec<core.InputEvent> = [
+        .Pdc(true), .Pdc(false), .Reverse(true), .Reverse(false), .Warning(true), .Warning(false),
+        .Menu, .BackShort, .BackLong, .Press, .TurnRight,
+    ]
+    verify.property(name: "foreground ownership", seed: 2013, trials: 256) { mut t =>
+        let mode: Navigation = if t.bool() { .Dpad } else { .Rotary }
+        let s = core.Session.new(.XiaomiCarWith, .Usb).next(.Project).next(.Discovered).next(.HandshakeComplete)
+        let pdc = false
+        let reverse = false
+        let warning = false
+        let visible = true
+        let ok = true
+        for _ in 0..t.uint_span(1, 64) {
+            let input = inputs[t.pick(inputs.len())]
+            match input {
+                .Pdc(on) => pdc = on,
+                .Reverse(on) => reverse = on,
+                .Warning(on) => warning = on,
+                .Menu => visible = false,
+                .BackLong => visible = true,
+                _ => {},
+            }
+            let held = pdc || reverse || warning
+            if held { visible = false }
+            if translate(input, mode) is .Session(event) { s = s.next(event) }
+            let expected: core.SessionState = if visible { .Streaming } else { .Backgrounded }
+            if s.state() != expected || s.blocked() != held {
+                ok = false
+                break
+            }
+        }
+        ok
+    }
+}
+
+test "arbitrary link histories recover without carrying errors into a new session" {
+    let choices = events()
+    verify.property(name: "recovery", seed: 480, trials: 256) { mut t =>
+        let idle = core.Session.new(.AppleCarPlay, .BluetoothWifi)
+        let s = idle
+        for _ in 0..t.uint_span(1, 64) {
+            s = s.next(choices[t.pick(choices.len())])
+        }
+        let reset = s.next(.Disconnect).next(.Reset)
+        let cleared = reset.next(.Reverse(false)).next(.Pdc(false)).next(.Warning(false))
+        cleared == idle && cleared.next(.Project).next(.Discovered).next(.HandshakeComplete).state() == .Streaming
+    }
+}

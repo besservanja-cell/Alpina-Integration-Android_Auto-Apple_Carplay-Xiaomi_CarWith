@@ -1,0 +1,56 @@
+namespace idrive_hmi
+
+@derive(Copy, Eq)
+pub enum Navigation { Rotary, Dpad }
+
+@derive(Copy, Eq)
+pub enum Key {
+    PreviousFocus, NextFocus, Select, Left, Right, Up, Down, Back,
+    Media, Telephone, Navigation, PreviousTrack, NextTrack, Voice,
+}
+
+@derive(Copy, Eq)
+pub enum Action { Session(core.SessionEvent), Key(Key) }
+
+/// Decode one iDrive 4 event. Safety and focus ownership never become phone keys.
+pub fn translate(input: core.InputEvent, mode: Navigation) -> Action {
+    match input {
+        .Pdc(active) => .Session(.Pdc(active)),
+        .Reverse(active) => .Session(.Reverse(active)),
+        .Warning(active) => .Session(.Warning(active)),
+        .Menu => .Session(.Menu),
+        .BackLong => .Session(.Project),
+        .TurnLeft => .Key(if mode == .Rotary { .PreviousFocus } else { .Left }),
+        .TurnRight => .Key(if mode == .Rotary { .NextFocus } else { .Right }),
+        .Press => .Key(.Select),
+        .TiltLeft => .Key(.Left),
+        .TiltRight => .Key(.Right),
+        .TiltUp => .Key(.Up),
+        .TiltDown => .Key(.Down),
+        .BackShort => .Key(.Back),
+        .Media => .Key(.Media),
+        .Tel => .Key(.Telephone),
+        .Nav => .Key(.Navigation),
+        .WheelPrevious => .Key(.PreviousTrack),
+        .WheelNext => .Key(.NextTrack),
+        .WheelVoice => .Key(.Voice),
+    }
+}
+
+/// Only an active projection can receive a key. Control events are consumed locally.
+pub fn handle(mut session: core.Session, input: core.InputEvent, mode: Navigation) -> Option<Key>
+    needs { core.Display, core.AudioOut, core.Clock, core.Log } {
+    match translate(input, mode) {
+        .Session(event) => {
+            session.dispatch(event)
+            .None
+        },
+        .Key(key) => if session.state() == .Streaming { .Some(key) } else { .None },
+    }
+}
+
+pub fn poll(mut session: core.Session, mode: Navigation) -> Option<Key>
+    needs { core.InputSource, core.Display, core.AudioOut, core.Clock, core.Log } {
+    let .Some(input) = core.InputSource.poll() else { return .None }
+    handle(mut session, input, mode)
+}
