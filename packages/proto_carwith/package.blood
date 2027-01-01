@@ -1,5 +1,10 @@
 Package {
     name: "proto_carwith"
-    caps: []
-    test_caps: []
+    caps: [.Net]
+    test_caps: [.Net]
+    deps: [
+        Dep { name: "core", source: .Path { path: "../core" } },
+        Dep { name: "idrive_hmi", source: .Path { path: "../idrive_hmi" } },
+        Dep { name: "transport", source: .Path { path: "../transport" }, caps: [.Net] },
+    ]
 }

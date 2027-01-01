@@ -1,0 +1,75 @@
+namespace transport
+
+/// Bounds-checked big-endian u16 read from a slice at `at`.
+pub fn read_u16_be(bytes: [u8], at: u64) -> u16 fails { TransportError } {
+    if at > bytes.len() || bytes.len() - at < 2 { fail .TruncatedFrame }
+    std.bytes.load_u16_be(bytes, at)
+}
+
+/// Bounds-checked big-endian u32 read from a slice at `at`.
+pub fn read_u32_be(bytes: [u8], at: u64) -> u32 fails { TransportError } {
+    if at > bytes.len() || bytes.len() - at < 4 { fail .TruncatedFrame }
+    std.bytes.load_u32_be(bytes, at)
+}
+
+/// Bounds-checked big-endian u64 read from a slice at `at`.
+pub fn read_u64_be(bytes: [u8], at: u64) -> u64 fails { TransportError } {
+    if at > bytes.len() || bytes.len() - at < 8 { fail .TruncatedFrame }
+    std.bytes.load_u64_be(bytes, at)
+}
+
+/// Bounds-checked little-endian u16 read from a slice at `at`.
+pub fn read_u16_le(bytes: [u8], at: u64) -> u16 fails { TransportError } {
+    if at > bytes.len() || bytes.len() - at < 2 { fail .TruncatedFrame }
+    std.bytes.load_u16_le(bytes, at)
+}
+
+/// Bounds-checked little-endian u32 read from a slice at `at`.
+pub fn read_u32_le(bytes: [u8], at: u64) -> u32 fails { TransportError } {
+    if at > bytes.len() || bytes.len() - at < 4 { fail .TruncatedFrame }
+    std.bytes.load_u32_le(bytes, at)
+}
+
+/// Bounds-checked big-endian writes into a growable byte buffer.
+pub fn write_u16_be(mut buf: Vec<u8>, value: u16) {
+    buf.push_u16_be(value)
+}
+
+pub fn write_u32_be(mut buf: Vec<u8>, value: u32) {
+    buf.push_u32_be(value)
+}
+
+pub fn write_u64_be(mut buf: Vec<u8>, value: u64) {
+    buf.push_u64_be(value)
+}
+
+/// Append untrusted bytes to a bounded buffer, failing if `max_bytes` would be exceeded.
+pub fn append_bounded(mut buf: Vec<u8>, chunk: [u8], max_bytes: u64) fails { TransportError } {
+    if chunk.len() > max_bytes || buf.len() > max_bytes - chunk.len() {
+        fail .FrameTooLarge
+    }
+    buf.push_bytes(chunk)
+}
+
+/// Copy `count` bytes from `buf` starting at `0` and remove them from the front.
+pub fn drain_front(mut buf: Vec<u8>, count: u64) -> Vec<u8> fails { TransportError } {
+    if count > buf.len() { fail .TruncatedFrame }
+    let out: Vec<u8> = Vec.with_capacity<u8>(count)
+    out.push_bytes(buf[0..count])
+    let remain: Vec<u8> = Vec.with_capacity<u8>(buf.len() - count)
+    if count < buf.len() {
+        remain.push_bytes(buf[count..buf.len()])
+    }
+    buf = remain
+    out
+}
+
+/// Copy a bounded sub-slice `[start..start + len]` with overflow-safe checks.
+pub fn slice_checked(bytes: [u8], start: u64, len: u64) -> Vec<u8> fails { TransportError } {
+    if start > bytes.len() || len > bytes.len() - start {
+        fail .TruncatedFrame
+    }
+    let out: Vec<u8> = Vec.with_capacity<u8>(len)
+    out.push_bytes(bytes[start..(start + len)])
+    out
+}

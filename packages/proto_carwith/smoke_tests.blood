@@ -1,6 +1,0 @@
-namespace proto_carwith
-
-test "proto_carwith harness" {
-    let value: u8 = 1
-    assert value + 1 == 2
-}

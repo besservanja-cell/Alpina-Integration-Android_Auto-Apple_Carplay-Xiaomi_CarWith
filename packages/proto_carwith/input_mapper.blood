@@ -1,0 +1,115 @@
+namespace proto_carwith
+
+/// CarLife input translation mode for the touch-less 2013 BMW iDrive 4 controller.
+@derive(Copy, Eq, Show)
+pub enum InputMode {
+    HardKey,
+    VirtualCursor,
+}
+
+/// CarLife hard-key codes used in `CarHardKey` control messages.
+pub const KEY_FOCUS_PREV: u32 = 0x01
+pub const KEY_FOCUS_NEXT: u32 = 0x02
+pub const KEY_SELECT: u32 = 0x03
+pub const KEY_LEFT: u32 = 0x04
+pub const KEY_RIGHT: u32 = 0x05
+pub const KEY_UP: u32 = 0x06
+pub const KEY_DOWN: u32 = 0x07
+pub const KEY_BACK: u32 = 0x08
+pub const KEY_MEDIA: u32 = 0x09
+pub const KEY_TELEPHONE: u32 = 0x0A
+pub const KEY_NAVIGATION: u32 = 0x0B
+pub const KEY_PREV_TRACK: u32 = 0x0C
+pub const KEY_NEXT_TRACK: u32 = 0x0D
+pub const KEY_VOICE: u32 = 0x0E
+
+/// Virtual touch cursor clamped strictly inside `0..1280 x 0..480`.
+@derive(Copy, Eq, Show)
+pub struct Cursor {
+    pub x: u16 = 640
+    pub y: u16 = 240
+    pub step: u16 = 40
+}
+
+pub fn Cursor.new(step: u16) -> Cursor {
+    let clamped_step = if step == 0 { 1 } else { step }
+    Cursor { x: NBT_WIDTH / 2, y: NBT_HEIGHT / 2, step: clamped_step }
+}
+
+pub fn Cursor.move_by(mut c: Cursor, dx: i32, dy: i32) {
+    let max_x = (NBT_WIDTH - 1).to_i32()
+    let max_y = (NBT_HEIGHT - 1).to_i32()
+    let nx = c.x.to_i32() + dx
+    let ny = c.y.to_i32() + dy
+    let cx = if nx < 0 { 0 } else if nx > max_x { max_x } else { nx }
+    let cy = if ny < 0 { 0 } else if ny > max_y { max_y } else { ny }
+    c.x = cx.to_u16()
+    c.y = cy.to_u16()
+}
+
+/// Outbound CarLife input event emitted on Lane 6 (`Touch`).
+@derive(Copy, Eq, Show)
+pub enum CarLifeInput {
+    HardKey(u32),
+    TouchClick(TouchPoint),
+    CursorMoved(TouchPoint),
+}
+
+/// Map an `idrive_hmi.Key` into a CarLife hard key or virtual cursor click.
+pub fn map_key(key: idrive_hmi.Key, mode: InputMode, mut cursor: Cursor) -> CarLifeInput {
+    match mode {
+        .HardKey => match key {
+            .PreviousFocus => .HardKey(KEY_FOCUS_PREV),
+            .NextFocus => .HardKey(KEY_FOCUS_NEXT),
+            .Select => .HardKey(KEY_SELECT),
+            .Left => .HardKey(KEY_LEFT),
+            .Right => .HardKey(KEY_RIGHT),
+            .Up => .HardKey(KEY_UP),
+            .Down => .HardKey(KEY_DOWN),
+            .Back => .HardKey(KEY_BACK),
+            .Media => .HardKey(KEY_MEDIA),
+            .Telephone => .HardKey(KEY_TELEPHONE),
+            .Navigation => .HardKey(KEY_NAVIGATION),
+            .PreviousTrack => .HardKey(KEY_PREV_TRACK),
+            .NextTrack => .HardKey(KEY_NEXT_TRACK),
+            .Voice => .HardKey(KEY_VOICE),
+        },
+        .VirtualCursor => {
+            let s = cursor.step.to_i32()
+            match key {
+                .PreviousFocus | .Left => {
+                    cursor.move_by(-s, 0)
+                    .CursorMoved(TouchPoint { x: cursor.x, y: cursor.y })
+                },
+                .NextFocus | .Right => {
+                    cursor.move_by(s, 0)
+                    .CursorMoved(TouchPoint { x: cursor.x, y: cursor.y })
+                },
+                .Up => {
+                    cursor.move_by(0, -s)
+                    .CursorMoved(TouchPoint { x: cursor.x, y: cursor.y })
+                },
+                .Down => {
+                    cursor.move_by(0, s)
+                    .CursorMoved(TouchPoint { x: cursor.x, y: cursor.y })
+                },
+                .Select => .TouchClick(TouchPoint { x: cursor.x, y: cursor.y }),
+                .Back => .HardKey(KEY_BACK),
+                .Media => .HardKey(KEY_MEDIA),
+                .Telephone => .HardKey(KEY_TELEPHONE),
+                .Navigation => .HardKey(KEY_NAVIGATION),
+                .PreviousTrack => .HardKey(KEY_PREV_TRACK),
+                .NextTrack => .HardKey(KEY_NEXT_TRACK),
+                .Voice => .HardKey(KEY_VOICE),
+            }
+        },
+    }
+}
+
+pub fn encode_input_frame(input: CarLifeInput) -> Option<Vec<u8>> fails { transport.TransportError } {
+    match input {
+        .HardKey(code) => .Some(encode_ctrl(.CarHardKey, encode_hard_key(code))?),
+        .TouchClick(pt) => .Some(encode_ctrl(.TouchSingleClick, encode_touch_click(pt))?),
+        .CursorMoved(_) => .None,
+    }
+}

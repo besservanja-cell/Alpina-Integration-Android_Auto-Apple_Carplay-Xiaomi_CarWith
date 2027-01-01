@@ -1,0 +1,72 @@
+namespace transport
+
+test "forwarded sockets rotate lanes and deliver a complete write across short sends" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv } {
+        let options = std.sys.ListenOptions { backlog: 2 }
+        let a = std.sys.Net.listen(std.sys.SocketAddr.localhost(7240), options)?
+        defer std.sys.Net.close_quiet(move a)
+        let b = std.sys.Net.listen(std.sys.SocketAddr.localhost(8240), options)?
+        defer std.sys.Net.close_quiet(move b)
+        provide { ForwardedTcp([7240, 8240]) } {
+            assert (try Link.read()).err() == .Some(.Closed)
+            assert (try Link.open(.Usb, 2)).err() == .Some(.BadConfig)
+            assert (try Link.open(.ForwardedTcp, 1)).err() == .Some(.BadConfig)
+            Link.open(.ForwardedTcp, 2)?
+            assert (try Link.open(.ForwardedTcp, 2)).err() == .Some(.Busy)
+            let first = std.sys.Net.accept(a)?
+            defer std.sys.Net.close_quiet(move first)
+            let second = std.sys.Net.accept(b)?
+            defer std.sys.Net.close_quiet(move second)
+            assert Link.read()? == .Pending
+            std.sys.Net.send(first, [1, 2, 3])?
+            std.sys.Net.send(second, [4, 5])?
+            assert Link.read()? == .Data(Chunk { route: .Tcp(1), bytes: [1, 2, 3] })
+            std.sys.Net.send(first, [6])?
+            assert Link.read()? == .Data(Chunk { route: .Tcp(2), bytes: [4, 5] })
+            assert Link.read()? == .Data(Chunk { route: .Tcp(1), bytes: [6] })
+            assert (try Link.write(.Usb, [9])).err() == .Some(.WrongRoute)
+            assert (try Link.write(.Tcp(0), [9])).err() == .Some(.UnknownLane)
+            std.sim.TapeCtrl.seed(42)
+            std.sim.NetCtrl.set_faults(std.sim.NetFaults { short_io: true })
+            Link.write(.Tcp(2), [10, 11, 12, 13, 14, 15, 16, 17])?
+            Link.write(.Tcp(2), [18, 19])?
+            for _ in 0..10 { assert Link.read()? == .Pending }
+            std.sim.NetCtrl.set_faults(std.sim.NetFaults.none())
+            let buf = std.bytes.Bytes.new()
+            assert std.sys.Net.readable(first)? == 0
+            assert std.sys.Net.recv(second, mut buf)? == 10
+            assert buf.into_vec() == [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+            std.sys.Net.shutdown_write(second)?
+            assert Link.read()? == .Eof
+            Link.close()
+            assert (try Link.read()).err() == .Some(.Closed)
+        }
+        assert std.sim.NetCtrl.open_socket_count() == 2
+    }
+}
+
+test "invalid forwards and partial connection failures cannot leak sockets" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(7240), std.sys.ListenOptions { backlog: 3 })?
+        defer std.sys.Net.close_quiet(move listener)
+        provide { ForwardedTcp([7240, 7240]) } {
+            assert (try Link.open(.ForwardedTcp, 2)).err() == .Some(.BadConfig)
+        }
+        assert std.sim.NetCtrl.open_socket_count() == 1
+        provide { ForwardedTcp([7240, 8240]) } {
+            assert (try Link.open(.ForwardedTcp, 2)).err() == .Some(.LinkLost)
+            assert (try Link.read()).err() == .Some(.Closed)
+        }
+        // Accept and release the server side of the first, rolled-back forward.
+        let connected = std.sys.Net.accept(listener)?
+        std.sys.Net.close_quiet(move connected)
+        assert std.sim.NetCtrl.open_socket_count() == 1
+        provide { ForwardedTcp([7240]) } {
+            Link.open(.ForwardedTcp, 1)?
+            let server = std.sys.Net.accept(listener)?
+            std.sys.Net.close_quiet(move server)
+            // The layer owns cleanup even on early return without Link.close.
+        }
+        assert std.sim.NetCtrl.open_socket_count() == 1
+    }
+}

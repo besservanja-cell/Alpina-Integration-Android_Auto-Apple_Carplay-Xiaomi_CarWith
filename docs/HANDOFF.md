@@ -58,3 +58,31 @@ Kurzes Übergabe-Protokoll für die sequenzielle Zusammenarbeit auf `main` zwisc
 - Blood 0.0.29 und Clang 19.1.7 unter Linux x86-64. `blood check`, `blood test` (28/28, auch mit `--release --guard`), `blood lint` und `blood build` im Paket erfolgreich. Unter Xvfb Tastatur, Maus, Skalierung, Aufnahme und Wiedergabe geprüft. Auch der Fensterlauf mit AddressSanitizer war fehlerfrei.
 - In dieser Cloud-Instanz zusätzlich zum PATH aus M0 und zum Paketcache aus M1 `export LIBRARY_PATH=/workspace/nbt-host/usr/lib/x86_64-linux-gnu` setzen. Auf einem eigenen Linux-Desktop gelten die [Installationshinweise](BLOOD_TOOLCHAIN.md).
 - Als Nächstes folgt [M3a](PLAN.md) mit Baidu CarLife über USB/TCP. Reale Protokolle, Sensordaten und Telefon- oder Fahrzeugtests stehen noch aus.
+
+## 2027-01-01 – Antigravity (M3a abgeschlossen – `transport` & `proto_carwith` Baidu CarLife)
+
+**Was wurde gemacht:**
+- Nach Erreichen des Codex-Nutzungslimits direkt auf `main` (`7891071`) übernommen; Blood **0.0.29** (`#60aab0c7`, Store `#0a10e4f8`) sowie `libsdl2-dev`, `libcairo2-dev` und `libfontconfig1-dev` in der Umgebung eingerichtet.
+- **`packages/transport`** (`caps: [.Net]`, `test_caps: []`, `deps: [core]`):
+  - `link.blood`: `TransportError` (inkl. `to_core()`), `Mode`, `Route`, `Chunk`, `ReadResult`, `service Link`.
+  - `layer ForwardedTcp(ports)`: localhost TCP-Weiterleitung mit Port-/Spur-Validierung, nicht-blockierendem Round-Robin-Lesen, vollständigem Senden bei Short-Writes, Rollback bei Teilfehlern und leak-freiem Cleanup (`Shared<Mutex<TcpState>>` + `defer release_tcp`).
+  - `layer MemoryLink` + `service MemoryControl`: deterministischer In-Memory-Mock für reine Protokolltests.
+  - `frame.blood`: bounds-geprüfte Big-/Little-Endian-Helfer, `append_bounded` (`FrameTooLarge`), `drain_front` und `slice_checked`.
+  - 5/5 Tests in `frame_tests.blood` und `link_tests.blood` (inkl. `std.sim.NetEnv` mit `short_io: true` und Socket-Leak-Prüfung).
+- **`packages/proto_carwith`** (`caps: [.Net]`, `test_caps: [.Net]` als Capability-Obergrenze für `transport`; Protokoll-Logik selbst nutzt nur `transport.Link`):
+  - `carlife_wire.blood`: 6 CarLife-Kanäle (Spuren 1–6, Standardports `7240–7245`), begrenztes Control-/Media-Framing (64 KiB / 2 MiB), Streaming-`ChannelDecoder` für Splits & coalesced Frames, `FeatureConfig` auf Basis von `std.SecureMap<str, str>` (SipHash-1-3).
+  - `input_mapper.blood`: `HardKey`-Modus und auf `0..1279 × 0..479` geklemmter `VirtualCursor`-Modus für die touch-lose iDrive-4-Bedienung.
+  - `carlife_session.blood`: `CarLifeReceiver` mit 1280×480-Handshake, H.264-Video- & LE-i16-PCM-Audio-Weiterleitung, Input-Rückkanal auf Spur 6, sofortigem `GoToBackground` + `VideoEncoderPause` bei `PDC`/`Reverse`/`Warning`/`MENU`, sicherer `Backgrounded`-Landung bei OEM-Override während des Handshakes und `GoToForeground` + `VideoEncoderStart` erst nach erneutem `BackLong`.
+  - 5/5 Tests in `carlife_tests.blood` (inkl. 6-Spur-`ForwardedTcp`-Session unter `std.sim.NetEnv` mit 0 geleakten Sockets).
+- Beide M0-`smoke_tests.blood` in `transport` und `proto_carwith` durch fachliche Tests ersetzt; Paket-READMEs aktualisiert.
+
+**Testergebnisse (Blood 0.0.29, `--frozen`):**
+- `blood --frozen check`: ok
+- `BLOOD_NO_VERDICT_CACHE=1 blood --frozen test`: 36/36 bestanden (0 failed, 0 skipped, 0 refused)
+- `blood --frozen lint`: 0 Befunde
+- `blood --frozen build nbt_sim.main -o build/nbt_sim` + `./build/nbt_sim --replay packages/nbt_sim/examples/oem.json --headless`: `Replay OK (19 Ereignisse)`
+
+**Offene Punkte / Nächste Schritte:**
+- **M3b:** ICCOA CarLink Wireless (BLE/BT Discovery → Wi-Fi Direct / AP) in `packages/transport` & `packages/proto_carwith`.
+- **Realer Feldtest am Laptop:** Verbindungstest zwischen dem echten **Xiaomi 18 Pro Max (China-ROM)** und den Baidu-CarLife-Kanälen (HyperOS-Build in `docs/ZIELKLAERUNG.md` nachtragen).
+- `docs/research/` blieb unverändert. Keine realen Fahrzeug- oder Smartphone-Verbindungen getestet.

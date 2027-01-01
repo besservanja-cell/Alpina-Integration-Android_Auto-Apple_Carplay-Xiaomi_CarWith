@@ -1,0 +1,63 @@
+namespace transport
+
+test "binary readers and writers enforce bounds and preserve big-endian order" {
+    let buf: Vec<u8> = []
+    write_u16_be(mut buf, 0x1234)
+    write_u32_be(mut buf, 0x89ABCDEF)
+    write_u64_be(mut buf, 0x0102030405060708)
+    assert buf.len() == 14
+    assert read_u16_be(buf, 0)? == 0x1234
+    assert read_u32_be(buf, 2)? == 0x89ABCDEF
+    assert read_u64_be(buf, 6)? == 0x0102030405060708
+    assert (try read_u16_be(buf, 13)).err() == .Some(.TruncatedFrame)
+    assert (try read_u32_be(buf, 11)).err() == .Some(.TruncatedFrame)
+    assert (try read_u64_be(buf, 7)).err() == .Some(.TruncatedFrame)
+    assert (try slice_checked(buf, 10, 5)).err() == .Some(.TruncatedFrame)
+    assert slice_checked(buf, 2, 4)? == [0x89, 0xAB, 0xCD, 0xEF]
+}
+
+test "bounded append and drain_front guard buffer growth" {
+    let buf: Vec<u8> = []
+    append_bounded(mut buf, [1, 2, 3], 5)?
+    assert (try append_bounded(mut buf, [4, 5, 6], 5)).err() == .Some(.FrameTooLarge)
+    assert buf == [1, 2, 3]
+    append_bounded(mut buf, [4, 5], 5)?
+    let head = drain_front(mut buf, 2)?
+    assert head == [1, 2]
+    assert buf == [3, 4, 5]
+    assert (try drain_front(mut buf, 4)).err() == .Some(.TruncatedFrame)
+    assert drain_front(mut buf, 3)? == [3, 4, 5]
+    assert buf.is_empty()
+}
+
+test "memory link supports deterministic round-trip and error injection" {
+    provide { MemoryLink } {
+        assert (try Link.read()).err() == .Some(.Closed)
+        assert (try Link.open(.Usb, 0)).err() == .Some(.BadConfig)
+        Link.open(.ForwardedTcp, 2)?
+        assert MemoryControl.is_open()
+        assert (try Link.open(.ForwardedTcp, 2)).err() == .Some(.Busy)
+        assert Link.read()? == .Pending
+        assert (try Link.write(.Usb, [1])).err() == .Some(.WrongRoute)
+        assert (try Link.write(.Tcp(3), [1])).err() == .Some(.UnknownLane)
+
+        MemoryControl.push_chunk(.Tcp(1), [10, 20])
+        MemoryControl.push_eof()
+        assert Link.read()? == .Data(Chunk { route: .Tcp(1), bytes: [10, 20] })
+        assert Link.read()? == .Eof
+
+        Link.write(.Tcp(2), [30, 40, 50])?
+        let sent = MemoryControl.take_outbound()
+        assert sent.len() == 1
+        assert sent[0] == Chunk { route: .Tcp(2), bytes: [30, 40, 50] }
+
+        MemoryControl.fail_next_read(.LinkLost)
+        assert (try Link.read()).err() == .Some(.LinkLost)
+        MemoryControl.fail_next_write(.LinkLost)
+        assert (try Link.write(.Tcp(1), [1])).err() == .Some(.LinkLost)
+
+        Link.close()
+        assert !MemoryControl.is_open()
+        assert (try Link.read()).err() == .Some(.Closed)
+    }
+}

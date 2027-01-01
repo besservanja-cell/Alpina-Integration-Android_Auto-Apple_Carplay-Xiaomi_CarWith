@@ -1,0 +1,307 @@
+namespace proto_carwith
+
+@derive(Copy, Eq, Show)
+pub enum HandshakeStage {
+    Disconnected,
+    AwaitingVersion,
+    AwaitingVideoInit,
+    Ready,
+}
+
+/// Baidu CarLife receiver bridging `transport.Link` into `core.Session` and HAL services.
+pub struct CarLifeReceiver {
+    pub session: core.Session
+    pub stage: HandshakeStage = .Disconnected
+    pub input_mode: InputMode
+    pub nav_mode: idrive_hmi.Navigation
+    pub cursor: Cursor
+    pub negotiated_video: VideoConfig = VideoConfig { width: NBT_WIDTH, height: NBT_HEIGHT, fps: NBT_FPS }
+    pub media_audio: AudioConfig = AudioConfig { sample_rate_hz: 48000, channels: 2 }
+    pub tts_audio: AudioConfig = AudioConfig { sample_rate_hz: 16000, channels: 1 }
+    pub features: FeatureConfig
+    priv sip_key: std.crypto.SipKey
+    priv cmd_dec: ChannelDecoder
+    priv video_dec: ChannelDecoder
+    priv media_dec: ChannelDecoder
+    priv tts_dec: ChannelDecoder
+}
+
+pub fn CarLifeReceiver.new(
+    transport_kind: core.TransportKind,
+    input_mode: InputMode,
+    nav_mode: idrive_hmi.Navigation,
+    sip_key: std.crypto.SipKey,
+) -> CarLifeReceiver {
+    CarLifeReceiver {
+        session: core.Session.new(.XiaomiCarWith, transport_kind),
+        input_mode: input_mode,
+        nav_mode: nav_mode,
+        cursor: Cursor.new(40),
+        features: FeatureConfig.new(sip_key),
+        sip_key: sip_key,
+        cmd_dec: ChannelDecoder.new(.Cmd),
+        video_dec: ChannelDecoder.new(.Video),
+        media_dec: ChannelDecoder.new(.MediaAudio),
+        tts_dec: ChannelDecoder.new(.TtsAudio),
+    }
+}
+
+priv fn send_cmd(msg_type: CarLifeMsgType, payload: [u8]) needs { transport.Link } fails { transport.TransportError } {
+    let frame = encode_ctrl(msg_type, payload)?
+    transport.Link.write(.Tcp(CarLifeChannel.Cmd.lane()), frame)?
+}
+
+priv fn notify_background() needs { transport.Link } fails { transport.TransportError } {
+    send_cmd(.GoToBackground, [])?
+    send_cmd(.VideoEncoderPause, [])?
+}
+
+priv fn notify_foreground() needs { transport.Link } fails { transport.TransportError } {
+    send_cmd(.GoToForeground, [])?
+    send_cmd(.VideoEncoderStart, [])?
+}
+
+priv fn fail_link(mut r: CarLifeReceiver, err: transport.TransportError)
+    needs { transport.Link, core.Display, core.AudioOut, core.Clock, core.Log } {
+    transport.Link.close()
+    r.stage = .Disconnected
+    r.session.dispatch(.Failed(err.to_core()))
+}
+
+/// Open all 6 CarLife lanes and initiate the 1280x480 handshake on Lane 1 (`Cmd`).
+pub fn CarLifeReceiver.start(mut r: CarLifeReceiver)
+    needs { transport.Link, core.Display, core.AudioOut, core.Clock, core.Log }
+    fails { transport.TransportError } {
+    r.session.dispatch(.Project)
+    transport.Link.open(.ForwardedTcp, 6) catch {
+        err => {
+            r.session.dispatch(.Failed(err.to_core()))
+            fail err
+        },
+    }
+    r.session.dispatch(.Discovered)
+    r.stage = .AwaitingVersion
+    send_cmd(.ProtocolVersion, encode_version(ProtocolVersion { major: 2, minor: 0 })) catch {
+        err => {
+            fail_link(mut r, err)
+            fail err
+        },
+    }
+    let hu_pairs: Vec<(str, str)> = [("headunit", "HU_NBT"), ("display", "1280x480")]
+    let hu_bytes = encode_feature_pairs(hu_pairs) catch {
+        err => {
+            fail_link(mut r, err)
+            fail err
+        },
+    }
+    send_cmd(.HuInfo, hu_bytes) catch {
+        err => {
+            fail_link(mut r, err)
+            fail err
+        },
+    }
+    send_cmd(.FeatureConfigRequest, []) catch {
+        err => {
+            fail_link(mut r, err)
+            fail err
+        },
+    }
+}
+
+/// Cleanly disconnect the CarLife link and reset protocol stage.
+pub fn CarLifeReceiver.stop(mut r: CarLifeReceiver)
+    needs { transport.Link, core.Display, core.AudioOut, core.Clock, core.Log } {
+    transport.Link.close()
+    r.stage = .Disconnected
+    r.session.dispatch(.Disconnect)
+}
+
+priv fn handle_cmd_frame(mut r: CarLifeReceiver, frame: WireFrame)
+    needs { transport.Link, core.Display, core.AudioOut, core.Clock, core.Log }
+    fails { transport.TransportError } {
+    match frame.msg_type {
+        .ProtocolVersionMatch => {
+            let ver = decode_version(frame.payload)?
+            if ver.major != 2 { fail .InvalidHeader }
+            if r.stage == .AwaitingVersion {
+                r.stage = .AwaitingVideoInit
+                let cfg = VideoConfig { width: NBT_WIDTH, height: NBT_HEIGHT, fps: NBT_FPS }
+                send_cmd(.VideoEncoderInit, encode_video_config(cfg))?
+            }
+        },
+        .FeatureConfigResponse => {
+            r.features = FeatureConfig.decode(frame.payload, r.sip_key)?
+        },
+        .VideoEncoderInitDone => {
+            if r.stage == .AwaitingVideoInit {
+                let negotiated = decode_video_config(frame.payload)?
+                if negotiated.width == 0 || negotiated.height == 0 || negotiated.fps == 0 {
+                    fail .InvalidHeader
+                }
+                r.negotiated_video = negotiated
+                r.stage = .Ready
+                r.session.dispatch(.HandshakeComplete)
+                if r.session.state() == .Streaming {
+                    send_cmd(.VideoEncoderStart, [])?
+                } else {
+                    // An OEM override fired during the handshake; keep phone paused.
+                    notify_background()?
+                }
+            }
+        },
+        .MediaInit => {
+            r.media_audio = decode_audio_config(frame.payload)?
+        },
+        .TtsInit => {
+            r.tts_audio = decode_audio_config(frame.payload)?
+        },
+        _ => {},
+    }
+}
+
+priv fn handle_media_frame(mut r: CarLifeReceiver, frame: WireFrame)
+    needs { core.Display, core.AudioOut }
+    fails { core.ConnectionError } {
+    match frame.msg_type {
+        .VideoData => {
+            let vf = core.VideoFrame {
+                timestamp_us: frame.timestamp_ms.to_u64() * 1000,
+                width: r.negotiated_video.width,
+                height: r.negotiated_video.height,
+                data: frame.payload.clone(),
+            }
+            r.session.present(vf)?
+        },
+        .MediaNormalData => {
+            let samples = decode_pcm_i16(frame.payload) catch { err => fail err.to_core() }
+            let pcm = core.AudioPcm {
+                timestamp_us: frame.timestamp_ms.to_u64() * 1000,
+                sample_rate_hz: r.media_audio.sample_rate_hz,
+                channels: r.media_audio.channels,
+                samples: samples,
+            }
+            r.session.play(pcm)?
+        },
+        .TtsNormalData => {
+            let samples = decode_pcm_i16(frame.payload) catch { err => fail err.to_core() }
+            let pcm = core.AudioPcm {
+                timestamp_us: frame.timestamp_ms.to_u64() * 1000,
+                sample_rate_hz: r.tts_audio.sample_rate_hz,
+                channels: r.tts_audio.channels,
+                samples: samples,
+            }
+            r.session.play(pcm)?
+        },
+        _ => {},
+    }
+}
+
+priv fn dispatch_inbound_chunk(mut r: CarLifeReceiver, chunk: transport.Chunk)
+    needs { transport.Link, core.Display, core.AudioOut, core.Clock, core.Log }
+    fails { core.ConnectionError } {
+    let .Tcp(lane) = chunk.route else { fail transport.TransportError.WrongRoute.to_core() }
+    let .Some(ch) = CarLifeChannel.from_lane(lane) else { fail transport.TransportError.UnknownLane.to_core() }
+    match ch {
+        .Cmd => {
+            r.cmd_dec.push(chunk.bytes) catch { err => fail err.to_core() }
+            while true {
+                let maybe = r.cmd_dec.next_frame() catch { err => fail err.to_core() }
+                let .Some(frame) = maybe else { break }
+                handle_cmd_frame(mut r, frame) catch { err => fail err.to_core() }
+            }
+        },
+        .Video => {
+            r.video_dec.push(chunk.bytes) catch { err => fail err.to_core() }
+            while true {
+                let maybe = r.video_dec.next_frame() catch { err => fail err.to_core() }
+                let .Some(frame) = maybe else { break }
+                handle_media_frame(mut r, frame)?
+            }
+        },
+        .MediaAudio => {
+            r.media_dec.push(chunk.bytes) catch { err => fail err.to_core() }
+            while true {
+                let maybe = r.media_dec.next_frame() catch { err => fail err.to_core() }
+                let .Some(frame) = maybe else { break }
+                handle_media_frame(mut r, frame)?
+            }
+        },
+        .TtsAudio => {
+            r.tts_dec.push(chunk.bytes) catch { err => fail err.to_core() }
+            while true {
+                let maybe = r.tts_dec.next_frame() catch { err => fail err.to_core() }
+                let .Some(frame) = maybe else { break }
+                handle_media_frame(mut r, frame)?
+            }
+        },
+        .Mic | .Touch => {},
+    }
+}
+
+/// Process one step with strict OEM/input priority before inbound phone traffic.
+pub fn CarLifeReceiver.poll_and_step(mut r: CarLifeReceiver)
+    needs { transport.Link, core.InputSource, core.Display, core.AudioOut, core.Clock, core.Log } {
+    // Priority 1: Poll iDrive / vehicle safety overrides first.
+    let before = r.session.state()
+    let maybe_key = idrive_hmi.poll(mut r.session, r.nav_mode)
+    let after = r.session.state()
+
+    if r.stage == .Ready {
+        if before == .Streaming && after == .Backgrounded {
+            notify_background() catch {
+                err => {
+                    fail_link(mut r, err)
+                    return
+                },
+            }
+        } else if before == .Backgrounded && after == .Streaming {
+            notify_foreground() catch {
+                err => {
+                    fail_link(mut r, err)
+                    return
+                },
+            }
+        }
+    }
+
+    if maybe_key is .Some(key) {
+        let mapped = map_key(key, r.input_mode, mut r.cursor)
+        let encoded = encode_input_frame(mapped) catch {
+            err => {
+                fail_link(mut r, err)
+                return
+            },
+        }
+        if encoded is .Some(bytes) {
+            transport.Link.write(.Tcp(CarLifeChannel.Touch.lane()), bytes) catch {
+                err => {
+                    fail_link(mut r, err)
+                    return
+                },
+            }
+        }
+    }
+
+    if r.stage == .Disconnected { return }
+
+    // Priority 2: Poll one chunk from the multi-lane CarLife transport.
+    let read_res = transport.Link.read() catch {
+        err => {
+            fail_link(mut r, err)
+            return
+        },
+    }
+    match read_res {
+        .Pending => {},
+        .Eof => r.stop(),
+        .Data(chunk) => {
+            dispatch_inbound_chunk(mut r, chunk) catch {
+                err => {
+                    transport.Link.close()
+                    r.stage = .Disconnected
+                    r.session.dispatch(.Failed(err))
+                },
+            }
+        },
+    }
+}
